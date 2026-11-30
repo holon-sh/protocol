@@ -30,12 +30,13 @@ func (s PermissionSet) Validate() error {
 // Spec is every resource server its owner, a Kind and UID, holds. Each of Audiences is a resource indicator as
 // [RFC 8707 §2] defines it, and Scopes are the scope tokens in the [RFC 6749 §3.3] grammar that each of them holds.
 //
-// An audience registers its URL and every URL beneath it: one with the same scheme, host and port whose path equals
-// the audience's path or extends it at a / segment boundary, [RFC 3986 §3.3]. An empty path is the same as /,
+// An audience registers its URL and every URL beneath it: one with the same scheme, host and port whose path equals the
+// audience's path or extends it at a / segment boundary, [RFC 3986 §3.3]. An empty path is the same as /,
 // [RFC 3986 §6.2.3]. So https://h/mcp registers https://h/mcp/linear but not https://h/mcpb, and https://h registers
-// every URL on h. A URL whose path has dot segments, [RFC 3986 §5.2.4], is beneath no audience. A token requested for a URL is issued under the nearest audience that registers it, the URL itself
-// first: its audience is the URL it was requested for, and its scopes are that audience's. Removing that audience
-// leaves the token, and each refresh of its grant, unusable.
+// every URL on h. A URL whose path has dot segments, [RFC 3986 §5.2.4], is beneath no audience. A token requested for a
+// URL is issued under the nearest audience that registers it, the URL itself first: its audience is the URL it was
+// requested for, and its scopes are that audience's. Removing that audience leaves the token, and each refresh of its
+// grant, unusable.
 //
 // [RFC 8707 §2]: https://www.rfc-editor.org/rfc/rfc8707.html#section-2
 // [RFC 6749 §3.3]: https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3
