@@ -57,6 +57,7 @@ func TestEveryRuleIsDetected(t *testing.T) {
 		{"URL beneath an audience given its own scopes", (*suite).checkAudienceSubtree, faults{scopeOfURL: true}, "whose token carries"},
 		{"URL beneath an empty-path audience refused", (*suite).checkAudienceSubtree, faults{rootNeedsSlash: true}, "token for https://conformance-"},
 		{"URL beside an audience accepted", (*suite).checkAudienceSubtree, faults{audiencePrefix: true}, "beside a registered audience"},
+		{"URL with dot segments accepted", (*suite).checkAudienceSubtree, faults{dotSegments: true}, "dot segments"},
 		{"count ignored", (*suite).checkSCIMList, faults{countIgnored: true}, "first page"},
 		{"zero count returns resources", (*suite).checkSCIMList, faults{zeroCountReturnsAll: true}, "count 0"},
 		{"filter ignored", (*suite).checkSCIMFilter, faults{filterIgnored: true}, "filter"},

@@ -162,7 +162,10 @@ func (s *suite) checkAudienceSubtree(ctx context.Context) error {
 			return err
 		}
 	}
-	return s.wantUnusable(ctx, nested+"b", "minted for a URL beside a registered audience")
+	if err := s.wantUnusable(ctx, nested+"b", "minted for a URL beside a registered audience"); err != nil {
+		return err
+	}
+	return s.wantUnusable(ctx, nested+"/../beta", "minted for a URL with dot segments")
 }
 
 func (s *suite) release(ctx context.Context, spec identity.Spec) {

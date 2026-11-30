@@ -59,6 +59,7 @@ type faults struct {
 	mintUnregistered, activeAfterDelete                  bool
 	ensureRenewsKept                                     bool
 	exactAudience, audiencePrefix, rootNeedsSlash        bool
+	dotSegments                                          bool
 	registrationAudience, scopeOfURL                     bool
 	noResourceDefaults                                   bool
 	filterIgnored, countIgnored, zeroCountReturnsAll     bool
@@ -282,6 +283,10 @@ func (p *provider) token(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *provider) resolve(resource string) string {
+	parsed, err := url.Parse(resource)
+	if err != nil || slices.ContainsFunc(strings.Split(parsed.EscapedPath(), "/"), func(segment string) bool { return segment == "." || segment == ".." }) && !p.faults.dotSegments {
+		return ""
+	}
 	var nearest string
 	for audience := range p.generations {
 		beneath := strings.HasPrefix(resource, audience) && (len(resource) == len(audience) || strings.HasSuffix(audience, "/") || resource[len(audience)] == '/' && !p.faults.rootNeedsSlash || p.faults.audiencePrefix)
