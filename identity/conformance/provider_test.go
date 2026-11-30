@@ -58,6 +58,8 @@ type faults struct {
 	pairwiseSubject, subjectNotUserID                    bool
 	mintUnregistered, activeAfterDelete                  bool
 	ensureRenewsKept                                     bool
+	exactAudience, audiencePrefix, rootNeedsSlash        bool
+	registrationAudience, scopeOfURL                     bool
 	noResourceDefaults                                   bool
 	filterIgnored, countIgnored, zeroCountReturnsAll     bool
 	noPendingSetup, duplicateUserName, deleteKeeps       bool
@@ -279,18 +281,37 @@ func (p *provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (p *provider) resolve(resource string) string {
+	var nearest string
+	for audience := range p.generations {
+		beneath := strings.HasPrefix(resource, audience) && (len(resource) == len(audience) || strings.HasSuffix(audience, "/") || resource[len(audience)] == '/' && !p.faults.rootNeedsSlash || p.faults.audiencePrefix)
+		if beneath && len(audience) > len(nearest) && (audience == resource || !p.faults.exactAudience) {
+			nearest = audience
+		}
+	}
+	return nearest
+}
+
 func (p *provider) clientCredentials(w http.ResponseWriter, client, resource, requested string) {
-	generation, registered := p.generations[resource]
+	registration := p.resolve(resource)
+	generation, registered := p.generations[registration]
 	if !registered && !p.faults.mintUnregistered {
 		refuse(w, "invalid_target")
 		return
 	}
-	scope, known := p.limit(resource, requested)
+	limited, audience := registration, resource
+	if p.faults.scopeOfURL {
+		limited = resource
+	}
+	if p.faults.registrationAudience {
+		audience = registration
+	}
+	scope, known := p.limit(limited, requested)
 	if !known {
 		refuse(w, "invalid_scope")
 		return
 	}
-	p.issue(w, record{client: client, subject: "service", audience: resource, scope: scope, generation: generation}, nil)
+	p.issue(w, record{client: client, subject: "service", audience: audience, scope: scope, generation: generation}, nil)
 }
 
 func (p *provider) redeemCode(w http.ResponseWriter, client, resource string, form url.Values) {
@@ -443,7 +464,7 @@ func (p *provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = r.ParseForm()
 	token, known := p.tokens[r.PostForm.Get("token")]
-	generation, registered := p.generations[token.audience]
+	generation, registered := p.generations[p.resolve(token.audience)]
 	active := known && !p.inactive(token.subject) && (p.faults.activeAfterDelete || (registered && generation == token.generation))
 	if !known && p.faults.activeUnknownToken {
 		token, active = record{client: serviceClient, subject: "service", audience: testResource}, true

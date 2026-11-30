@@ -122,6 +122,49 @@ func (s *suite) checkUnregisteredAudience(ctx context.Context) error {
 	return s.wantInactive(ctx, issued[dropped], "minted before its resource was registered again")
 }
 
+// checkAudienceSubtree expects a token for a URL beneath Resource at a segment boundary, [RFC 3986 §3.3], to carry that
+// URL and the scopes a token for Resource carries, a token for a URL on the host of an audience with an empty path to
+// carry that URL, and one for a URL beside a registered audience to be unusable.
+//
+// [RFC 3986 §3.3]: https://www.rfc-editor.org/rfc/rfc3986.html#section-3.3
+func (s *suite) checkAudienceSubtree(ctx context.Context) error {
+	audience := s.cfg.Resource.Audience
+	resources := [2]string{audience, strings.TrimSuffix(audience, "/") + "/conformance-" + strings.ToLower(rand.Text())}
+	var scopes [2][]string
+	for i, resource := range resources {
+		issued, err := s.clientCredentials(ctx, resource)
+		if err != nil {
+			return fmt.Errorf("token for %s: %w", resource, err)
+		}
+		result, err := s.wantActive(ctx, issued.AccessToken, s.cfg.ServiceAccountClientID, resource)
+		if err != nil {
+			return err
+		}
+		scopes[i] = strings.Fields(result.Scope)
+		slices.Sort(scopes[i])
+	}
+	if !slices.Equal(scopes[0], scopes[1]) {
+		return fmt.Errorf("scope %q for %s, beneath %s whose token carries %q", scopes[1], resources[1], audience, scopes[0])
+	}
+	spec := throwawaySpec()
+	root, nested := strings.TrimSuffix(spec.Audiences[0], "/"), uniqueAudience()+"mcp"
+	spec.Audiences = []string{root, nested}
+	if err := s.registrations.Ensure(ctx, spec); err != nil {
+		return fmt.Errorf("register %s: %w", spec.Audiences, err)
+	}
+	defer s.release(ctx, spec)
+	for _, resource := range []string{root + "/", root + "/mcp/beta"} {
+		issued, err := s.clientCredentials(ctx, resource)
+		if err != nil {
+			return fmt.Errorf("token for %s: %w", resource, err)
+		}
+		if _, err := s.wantActive(ctx, issued.AccessToken, s.cfg.ServiceAccountClientID, resource); err != nil {
+			return err
+		}
+	}
+	return s.wantUnusable(ctx, nested+"b", "minted for a URL beside a registered audience")
+}
+
 func (s *suite) release(ctx context.Context, spec identity.Spec) {
 	_ = s.registrations.Ensure(ctx, identity.Spec{Kind: spec.Kind, UID: spec.UID})
 }

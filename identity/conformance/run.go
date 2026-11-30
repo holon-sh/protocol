@@ -86,6 +86,7 @@ var rules = []rule{
 	{name: "client credentials token carries the resource and only registered scopes, and an unknown scope is invalid_scope", check: (*suite).checkClientCredentials},
 	{name: "introspection answers RFC 7662 fields to the bearer", check: (*suite).checkIntrospection},
 	{name: "token for no resource or an unregistered audience is inactive", check: (*suite).checkUnregisteredAudience},
+	{name: "token for a URL beneath a registered audience carries that URL and the audience's scopes, and one beside it is unusable", check: (*suite).checkAudienceSubtree},
 	{name: "SCIM list", check: (*suite).checkSCIMList},
 	{name: "SCIM list answers each person's groups", check: (*suite).checkSCIMListGroups},
 	{name: "SCIM filter", check: (*suite).checkSCIMFilter},
