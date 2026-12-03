@@ -53,12 +53,21 @@ func ValidRemoteHeader(name string) bool {
 	}, name)
 }
 
-// Validate checks the remote against the app's inputs. A placeholder in the URL may stand for a DNS label or a path
-// segment, so the URL must be valid with every declared input replaced by one.
+// Validate checks the remote against the app's inputs. A placeholder in the URL may stand for a DNS label, a path
+// segment, or—when the input declares a non-secret value or default—an HTTPS base URL, so the URL must be valid with
+// every declared input replaced by its non-secret value or default, or by a DNS label otherwise.
 func (r Remote) Validate(env map[string]Input) error {
 	declared := func(name string) (string, bool) {
-		_, ok := env[name]
-		return "holon.invalid", ok
+		input, ok := env[name]
+		if !ok {
+			return "", false
+		}
+		if !input.IsSecret {
+			if value := cmp.Or(input.Value, input.Default); value != nil && *value != "" {
+				return *value, true
+			}
+		}
+		return "holon.invalid", true
 	}
 	if _, err := r.Endpoint(declared); err != nil {
 		return err
