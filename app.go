@@ -72,6 +72,7 @@ type BuildRuntime struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="[has(self.image), has(self.remote), has(self.source)].exists_one(x, x) && has(self.port) == has(self.image)",message="an app has exactly one of image, remote and source, and a port only with an image"
+// +kubebuilder:validation:XValidation:rule="!has(self.remote) || self.remote.url.startsWith('https://') || (has(self.env) && self.env.exists(k, self.remote.url.startsWith('{' + k + '}') && (!has(self.env[k].isSecret) || !self.env[k].isSecret) && ((has(self.env[k].value) && self.env[k].value.startsWith('https://')) || (has(self.env[k].default) && self.env[k].default.startsWith('https://')))))",message="remote endpoints must use HTTPS"
 type App struct {
 	BuildRuntime `json:",inline"`
 
@@ -171,7 +172,7 @@ type OAuthClient struct {
 type Remote struct {
 	// URL is a template over the app's inputs.
 	// +kubebuilder:validation:MaxLength=2048
-	// +kubebuilder:validation:XValidation:rule="self.startsWith('https://')",message="remote endpoints must use HTTPS"
+	// +kubebuilder:validation:XValidation:rule="self.startsWith('https://') || self.matches('^\\{[A-Za-z_][A-Za-z0-9_]*\\}')",message="remote endpoints must use HTTPS"
 	URL string `json:"url"`
 	// Headers maps each header name to a template over the app's inputs. A header is sent only when every input its
 	// template names has a value.
