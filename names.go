@@ -27,6 +27,7 @@ const PlatformPaths = `/connections
 /identity
 /mcpb
 /v0.1
+/llms.txt
 `
 
 func ReservedAppNames() []string {
