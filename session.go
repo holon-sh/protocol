@@ -70,6 +70,13 @@ type DeniedEgress struct {
 	Egress Egress `json:"egress"`
 }
 
+type Listing struct {
+	App        string   `json:"app"`
+	Name       string   `json:"name"`
+	Version    string   `json:"version"`
+	Registries []string `json:"registries"`
+}
+
 type SessionEndpoint struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
@@ -96,6 +103,7 @@ type SessionResponse struct {
 	Generation         int64               `json:"generation,omitempty"`
 	Name               string              `json:"name"`
 	Endpoints          []SessionEndpoint   `json:"endpoints"`
+	Listings           []Listing           `json:"listings,omitempty"`
 	Conditions         []Condition         `json:"conditions"`
 	ExpiresAt          string              `json:"expiresAt,omitempty"`
 	Revision           string              `json:"revision"`
