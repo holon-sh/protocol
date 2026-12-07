@@ -3,8 +3,10 @@ package protocol
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -44,4 +46,19 @@ type RegistryHeader struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Input       Input  `json:"input"`
+}
+
+func ValidateRegistries(registries []string) error {
+	if len(registries) > 16 {
+		return errors.New("an app lists in at most 16 MCP registries")
+	}
+	for i, registry := range registries {
+		if slices.Contains(registries[:i], registry) {
+			return fmt.Errorf("MCP registry %s is listed twice", registry)
+		}
+		if err := ValidateRegistry(registry); err != nil {
+			return err
+		}
+	}
+	return nil
 }

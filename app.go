@@ -84,6 +84,11 @@ type App struct {
 	// +optional
 	OAuth  *OAuthClient `json:"oauth,omitempty"`
 	Access *AppAccess   `json:"access"`
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=2048
+	// +optional
+	Registries []string `json:"registries,omitzero"`
 	// +kubebuilder:validation:MaxLength=49
 	// +kubebuilder:validation:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	Name string `json:"name"`
