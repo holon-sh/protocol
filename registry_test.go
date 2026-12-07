@@ -21,6 +21,7 @@ func TestValidateRegistries(t *testing.T) {
 		{"more than 16", seventeen, false},
 		{"one listed twice", []string{protocol.MCPRegistryOrigin, protocol.MCPRegistryOrigin}, false},
 		{"not HTTPS", []string{"http://registry.example.com"}, false},
+		{"ending in /", []string{"https://registry.example.com/"}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := protocol.ValidateRegistries(test.registries); (err == nil) != test.valid {

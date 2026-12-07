@@ -56,6 +56,9 @@ func ValidateRegistries(registries []string) error {
 		if slices.Contains(registries[:i], registry) {
 			return fmt.Errorf("MCP registry %s is listed twice", registry)
 		}
+		if strings.HasSuffix(registry, "/") {
+			return fmt.Errorf("MCP registry %s must not end in /", registry)
+		}
 		if err := ValidateRegistry(registry); err != nil {
 			return err
 		}
