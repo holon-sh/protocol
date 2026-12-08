@@ -13,8 +13,8 @@ import (
 
 func RemoteURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.RawPath != "" {
-		return nil, errors.New("remote endpoint must be an HTTPS URL without credentials, query, or fragment")
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawPath != "" {
+		return nil, errors.New("remote endpoint must be an HTTPS URL without credentials or fragment")
 	}
 	port, _ := strconv.ParseInt(cmp.Or(u.Port(), "443"), 10, 32)
 	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
@@ -54,8 +54,8 @@ func ValidRemoteHeader(name string) bool {
 }
 
 // Validate checks the remote against the app's inputs. A placeholder in the URL may stand for a DNS label, a path
-// segment, or—when the input declares a non-secret value or default—an HTTPS base URL, so the URL must be valid with
-// every declared input replaced by its non-secret value or default, or by a DNS label otherwise.
+// segment, a query value, or—when the input declares a non-secret value or default—an HTTPS base URL, so the URL must
+// be valid with every declared input replaced by its non-secret value or default, or by a DNS label otherwise.
 func (r Remote) Validate(env map[string]Input) error {
 	declared := func(name string) (string, bool) {
 		input, ok := env[name]
