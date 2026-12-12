@@ -193,7 +193,7 @@ type Remote struct {
 }
 
 type EgressDestination struct {
-	Host Template `description:"Exact DNS hostname or unicast IP address; {NAME} stands for a non-secret input." json:"host" required:"true"`
+	Host Template `description:"Exact DNS hostname or global unicast IP address; {NAME} stands for a non-secret input." json:"host" required:"true"`
 	// +kubebuilder:validation:MinItems=1
 	// +listType=set
 	// +kubebuilder:validation:items:Minimum=1
