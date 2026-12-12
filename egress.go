@@ -11,8 +11,8 @@ import (
 func NormalizeEgressHost(host string) (string, error) {
 	if address, err := netip.ParseAddr(host); err == nil {
 		address = address.Unmap()
-		if address.Zone() != "" || !address.IsGlobalUnicast() && !address.IsLinkLocalUnicast() {
-			return "", errors.New("egress requires a unicast destination IP")
+		if address.Zone() != "" || !address.IsGlobalUnicast() {
+			return "", errors.New("egress requires a global unicast destination IP")
 		}
 		return address.String(), nil
 	}
