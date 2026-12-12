@@ -8,13 +8,37 @@ import (
 	"strings"
 )
 
+// PublicNetworks leave out the special-purpose address space in [RFC 6890 §2.2] and the IPv6 documentation range in
+// [RFC 9637 §6].
+//
+// [RFC 6890 §2.2]: https://www.rfc-editor.org/rfc/rfc6890.html#section-2.2
+// [RFC 9637 §6]: https://www.rfc-editor.org/rfc/rfc9637.html#section-6
+var PublicNetworks = []PublicNetwork{
+	{"0.0.0.0/0", []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+		"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
+	}},
+	{"2000::/3", []string{"2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"}},
+}
+
+type PublicNetwork struct {
+	CIDR   string
+	Except []string
+}
+
+func PublicAddress(address netip.Addr) bool {
+	address = address.Unmap()
+	contains := func(prefix string) bool { return netip.MustParsePrefix(prefix).Contains(address) }
+	index := slices.IndexFunc(PublicNetworks, func(network PublicNetwork) bool { return contains(network.CIDR) })
+	return index >= 0 && !slices.ContainsFunc(PublicNetworks[index].Except, contains)
+}
+
 func NormalizeEgressHost(host string) (string, error) {
 	if address, err := netip.ParseAddr(host); err == nil {
-		address = address.Unmap()
-		if address.Zone() != "" || !address.IsGlobalUnicast() {
-			return "", errors.New("egress requires a global unicast destination IP")
+		if !PublicAddress(address) {
+			return "", errors.New("egress requires a public destination IP")
 		}
-		return address.String(), nil
+		return address.Unmap().String(), nil
 	}
 	name := strings.TrimSuffix(strings.ToLower(host), ".")
 	domain := strings.TrimSuffix(name, ".")
