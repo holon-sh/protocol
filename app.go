@@ -58,6 +58,16 @@ type BuildRuntime struct {
 	// person can use.
 	// +optional
 	Reach Reach `json:"reach,omitempty"`
+	// Bindable marks an app whose bind and unbind tools the platform calls for each app that requires it: bind before
+	// that app starts, with its answer's credentials given to the app as environment variables, and unbind once the
+	// app is gone. It is the bindable field of an [Open Service Broker] service offering, and the tools carry the
+	// broker's [binding] and [unbinding].
+	//
+	// [Open Service Broker]: https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#service-offering-object
+	// [binding]: https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#binding
+	// [unbinding]: https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#unbinding
+	// +optional
+	Bindable bool `json:"bindable,omitempty"`
 	// +optional
 	Egress Egress `json:"egress,omitzero"`
 	// +kubebuilder:validation:MaxProperties=64
