@@ -89,6 +89,16 @@ type App struct {
 	// +kubebuilder:validation:items:MaxLength=2048
 	// +optional
 	Registries []string `json:"registries,omitzero"`
+	// WellKnown names the [RFC 8615] well-known URIs that an app mounted at / answers itself: oauth-protected-resource
+	// is /.well-known/oauth-protected-resource. The installation answers every other path under /.well-known.
+	//
+	// [RFC 8615]: https://www.rfc-editor.org/rfc/rfc8615.html
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=128
+	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-._a-z0-9]*[a-z0-9])?$"
+	// +optional
+	WellKnown []string `json:"wellKnown,omitempty"`
 	// +kubebuilder:validation:MaxLength=49
 	// +kubebuilder:validation:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	Name string `json:"name"`
