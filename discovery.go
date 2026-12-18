@@ -25,6 +25,7 @@ type OAuthInfo struct {
 	CLIClientID       string             `json:"cliClientID"`
 	AccountManagement *AccountManagement `json:"accountManagement,omitempty"`
 	PeopleManagement  bool               `json:"peopleManagement,omitempty"`
+	TrustURL          string             `json:"trustURL,omitempty"`
 }
 
 // AccountManagement contains provider-owned self-service pages. Omitted links
