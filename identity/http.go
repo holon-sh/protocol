@@ -45,14 +45,7 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) error {
 
 func NewHandler(backend Backend, bearer string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/resources/ensure", serve(backend.Ensure))
-	return adapter.Guard(bearer, "registration", registrationTimeout, func(w http.ResponseWriter) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-	}, mux)
-}
-
-func serve(run func(context.Context, Spec) error) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/resources/ensure", func(w http.ResponseWriter, r *http.Request) {
 		if !adapter.HasMediaType(r, "application/json") {
 			http.Error(w, "invalid content type", http.StatusUnsupportedMediaType)
 			return
@@ -62,7 +55,7 @@ func serve(run func(context.Context, Spec) error) http.HandlerFunc {
 			http.Error(w, "invalid resource", http.StatusBadRequest)
 			return
 		}
-		err := run(r.Context(), request.Spec)
+		err := backend.Ensure(r.Context(), request.Spec)
 		switch {
 		case errors.Is(err, ErrOwnership):
 			http.Error(w, http.StatusText(http.StatusConflict), http.StatusConflict)
@@ -71,5 +64,8 @@ func serve(run func(context.Context, Spec) error) http.HandlerFunc {
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
-	}
+	})
+	return adapter.Guard(bearer, "registration", registrationTimeout, func(w http.ResponseWriter) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}, mux)
 }

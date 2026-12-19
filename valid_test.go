@@ -7,7 +7,7 @@ import (
 	"github.com/holon-sh/protocol"
 )
 
-func TestImageReferenceContracts(t *testing.T) {
+func TestValidNames(t *testing.T) {
 	hex := strings.Repeat("0123456789abcdef", 4)
 	for _, tc := range []struct {
 		name           string
@@ -33,6 +33,21 @@ func TestImageReferenceContracts(t *testing.T) {
 			"digest image", protocol.IsValidDigestImage,
 			[]string{"ghcr.io/holon/echo@sha256:" + hex, "localhost:5000/echo:v1@sha256:" + hex, "docker.io/library/echo@sha256:" + hex},
 			[]string{"ghcr.io/holon/echo", "ghcr.io/holon/echo:v1", "holon/echo@sha256:" + hex, "docker.io/echo@sha256:" + hex, "ghcr.io/echo@sha512:" + hex + hex, "ghcr.io/echo@sha256:" + strings.ToUpper(hex)},
+		},
+		{
+			"environment name", protocol.ValidEnvName,
+			[]string{"API_KEY", "MCP_URL", "PEER_MCP_URL_SUFFIX", "PEER_MCP_TOKEN"},
+			[]string{protocol.PlatformEnv, "HOLON_ANYTHING", protocol.DependencyEnvName("peer"), "ANY_MCP_URL", protocol.OTELServiceNameEnv},
+		},
+		{
+			"remote header", protocol.ValidRemoteHeader,
+			[]string{"x-api-key", "Authorization", "x_api_key"},
+			[]string{"", "x api", "étag", "x-holon-tenant", "Mcp-Session-Id", "Content-Type", "cookie"},
+		},
+		{
+			"egress address", func(host string) bool { _, err := protocol.NormalizeEgressHost(host); return err == nil },
+			[]string{"1.1.1.1", "2606:4700:4700::1111"},
+			[]string{"10.0.12.34", "100.64.0.1", "fd00::1", "198.18.0.1", "169.254.169.254"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -24,22 +24,20 @@ func Dependencies(apps []App) []string {
 		}
 	}
 	visiting := map[string]bool{}
-	visited := map[string]bool{}
 	var visit func(string)
 	visit = func(name string) {
-		if visiting[name] {
+		active, seen := visiting[name]
+		if active {
 			problems = append(problems, "dependency graph contains a cycle")
-			return
 		}
-		if visited[name] {
+		if seen {
 			return
 		}
 		visiting[name] = true
 		for _, target := range byName[name].Requires {
 			visit(target)
 		}
-		delete(visiting, name)
-		visited[name] = true
+		visiting[name] = false
 	}
 	for name := range byName {
 		visit(name)

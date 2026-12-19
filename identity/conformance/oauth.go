@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/holon-sh/protocol/identity/introspection"
@@ -67,16 +68,14 @@ func httpsEndpoint(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
-func (s *suite) discover(ctx context.Context) (discovery, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.Issuer+"/.well-known/openid-configuration", nil)
-	if err != nil {
-		return discovery{}, err
-	}
+func (s *suite) discover(t testing.TB) discovery {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.cfg.Issuer+"/.well-known/openid-configuration", nil)
+	wantSuccess(t, "discovery", err)
 	var document discovery
-	if err := s.send(req, &document); err != nil {
-		return discovery{}, fmt.Errorf("discovery: %w", err)
-	}
-	return document, document.validate(s.cfg.Issuer)
+	wantSuccess(t, "discovery", s.send(req, &document))
+	wantSuccess(t, "discovery", document.validate(s.cfg.Issuer))
+	return document
 }
 
 type oauthClient struct{ id, secret string }
@@ -150,13 +149,10 @@ func (s *suite) post(ctx context.Context, endpoint string, client oauthClient, f
 	}, output)
 }
 
-func (s *suite) exchange(ctx context.Context, client oauthClient, form url.Values) (token, error) {
-	document, err := s.discover(ctx)
-	if err != nil {
-		return token{}, err
-	}
+func (s *suite) exchange(t testing.TB, client oauthClient, form url.Values) (token, error) {
+	t.Helper()
 	var issued token
-	if err := s.post(ctx, document.TokenEndpoint, client, form, &issued); err != nil {
+	if err := s.post(t.Context(), s.discover(t).TokenEndpoint, client, form, &issued); err != nil {
 		return token{}, err
 	}
 	if issued.AccessToken == "" || !strings.EqualFold(issued.TokenType, "Bearer") {
@@ -176,7 +172,8 @@ func (s *suite) browserClient() oauthClient {
 // clientCredentials is the grant of [RFC 6749 §4.4], requested by the service account.
 //
 // [RFC 6749 §4.4]: https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4
-func (s *suite) clientCredentials(ctx context.Context, resource string, named ...string) (token, error) {
+func (s *suite) clientCredentials(t testing.TB, resource string, named ...string) (token, error) {
+	t.Helper()
 	form := url.Values{"grant_type": {"client_credentials"}}
 	if resource != "" {
 		form.Set("resource", resource)
@@ -184,7 +181,14 @@ func (s *suite) clientCredentials(ctx context.Context, resource string, named ..
 	if len(named) != 0 {
 		form.Set("scope", strings.Join(named, " "))
 	}
-	return s.exchange(ctx, oauthClient{id: s.cfg.ServiceAccountClientID, secret: s.cfg.ServiceAccountClientSecret}, form)
+	return s.exchange(t, oauthClient{id: s.cfg.ServiceAccountClientID, secret: s.cfg.ServiceAccountClientSecret}, form)
+}
+
+func (s *suite) serviceToken(t testing.TB, resource string) (token, introspection.Result) {
+	t.Helper()
+	issued, err := s.clientCredentials(t, resource)
+	wantSuccess(t, "token for "+resource, err)
+	return issued, s.wantActive(t, issued.AccessToken, s.cfg.ServiceAccountClientID, resource)
 }
 
 type grant struct {
@@ -199,19 +203,15 @@ func pkceChallenge(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func (s *suite) authorize(ctx context.Context, person SignInRequest, named ...string) (grant, error) {
-	document, err := s.discover(ctx)
-	if err != nil {
-		return grant{}, err
-	}
+func (s *suite) authorize(t testing.TB, person SignInRequest, named ...string) (grant, error) {
+	t.Helper()
 	state, verifier := rand.Text(), rand.Text()+rand.Text()
 	query := url.Values{
 		"response_type": {"code"}, "client_id": {s.cfg.BrowserClientID}, "redirect_uri": {s.cfg.BrowserRedirectURI}, "scope": {strings.Join(append([]string{"openid"}, named...), " ")},
 		"state": {state}, "resource": {s.cfg.Resource.Audience}, "code_challenge": {pkceChallenge(verifier)}, "code_challenge_method": {"S256"},
 	}
-	request := person
-	request.AuthorizationURL = document.AuthorizationEndpoint + "?" + query.Encode()
-	redirect, err := s.cfg.SignIn(ctx, request)
+	person.AuthorizationURL = s.discover(t).AuthorizationEndpoint + "?" + query.Encode()
+	redirect, err := s.cfg.SignIn(t.Context(), person)
 	if err != nil {
 		return grant{}, fmt.Errorf("sign-in: %w", err)
 	}
@@ -243,29 +243,39 @@ func authorizationCode(redirect *url.URL, redirectURI, state string) (string, er
 	return query.Get("code"), nil
 }
 
-func (s *suite) redeem(ctx context.Context, issued grant) (token, error) {
-	return s.exchange(ctx, s.browserClient(), url.Values{
+func (s *suite) redeem(t testing.TB, issued grant) (token, error) {
+	t.Helper()
+	return s.exchange(t, s.browserClient(), url.Values{
 		"grant_type": {"authorization_code"}, "code": {issued.code}, "redirect_uri": {s.cfg.BrowserRedirectURI},
 		"code_verifier": {issued.verifier}, "resource": {s.cfg.Resource.Audience},
 	})
 }
 
-func (s *suite) browserToken(ctx context.Context, person SignInRequest, named ...string) (token, error) {
-	issued, err := s.authorize(ctx, person, named...)
-	if err != nil {
-		return token{}, err
-	}
-	return s.redeem(ctx, issued)
+func (s *suite) browserToken(t testing.TB, person SignInRequest, named ...string) token {
+	t.Helper()
+	granted, err := s.authorize(t, person, named...)
+	wantSuccess(t, "browser sign-in", err)
+	issued, err := s.redeem(t, granted)
+	wantSuccess(t, "redeem the authorization code", err)
+	return issued
 }
 
 // refresh is the request of [RFC 6749 §6] for resource. Its answer holds the refresh token to use next, which is the
 // one sent when the issuer issues none.
 //
 // [RFC 6749 §6]: https://www.rfc-editor.org/rfc/rfc6749.html#section-6
-func (s *suite) refresh(ctx context.Context, client oauthClient, refreshToken, resource string) (token, error) {
-	refreshed, err := s.exchange(ctx, client, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "resource": {resource}})
+func (s *suite) refresh(t testing.TB, client oauthClient, refreshToken, resource string) (token, error) {
+	t.Helper()
+	refreshed, err := s.exchange(t, client, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "resource": {resource}})
 	refreshed.RefreshToken = cmp.Or(refreshed.RefreshToken, refreshToken)
 	return refreshed, err
+}
+
+func (s *suite) wantRefreshed(t testing.TB, client oauthClient, refreshToken, resource string) (token, introspection.Result) {
+	t.Helper()
+	refreshed, err := s.refresh(t, client, refreshToken, resource)
+	wantSuccess(t, "refresh for "+resource, err)
+	return refreshed, s.wantActive(t, refreshed.AccessToken, client.id, resource)
 }
 
 type session struct {
@@ -277,42 +287,33 @@ type session struct {
 // [RFC 6749 §5.2].
 //
 // [RFC 6749 §5.2]: https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2
-func (s *suite) wantEnded(ctx context.Context, sessions []session, description string) error {
+func (s *suite) wantEnded(t testing.TB, sessions []session, description string) {
+	t.Helper()
 	for _, held := range sessions {
-		if err := s.wantInactive(ctx, held.latest.AccessToken, "from the "+held.client.id+" sign-in "+description); err != nil {
-			return err
-		}
-		_, err := s.refresh(ctx, held.client, held.latest.RefreshToken, s.cfg.Resource.Audience)
-		if err := wantRefused("the "+held.client.id+" refresh token "+description, err, "invalid_grant"); err != nil {
-			return err
-		}
+		s.wantInactive(t, held.latest.AccessToken, "from the "+held.client.id+" sign-in "+description)
+		_, err := s.refresh(t, held.client, held.latest.RefreshToken, s.cfg.Resource.Audience)
+		wantRefused(t, "the "+held.client.id+" refresh token "+description, err, "invalid_grant")
 	}
-	return nil
 }
 
-func (s *suite) wantActive(ctx context.Context, value, clientID, audience string) (introspection.Result, error) {
-	result, err := s.introspector.Introspect(ctx, value)
-	if err != nil {
-		return result, err
-	}
-	if err := result.Check(s.cfg.Issuer, time.Now(), audience); err != nil {
-		return result, err
-	}
+func (s *suite) wantActive(t testing.TB, value, clientID, audience string) introspection.Result {
+	t.Helper()
+	result, err := s.introspector.Introspect(t.Context(), value)
+	wantSuccess(t, "introspection", err)
+	wantSuccess(t, "introspection", result.Check(s.cfg.Issuer, time.Now(), audience))
 	if result.ClientID != clientID {
-		return result, fmt.Errorf("client_id %q, want %q", result.ClientID, clientID)
+		t.Fatalf("client_id %q, want %q", result.ClientID, clientID)
 	}
-	return result, nil
+	return result
 }
 
-func (s *suite) wantInactive(ctx context.Context, value, description string) error {
-	result, err := s.introspector.Introspect(ctx, value)
-	if err != nil {
-		return err
-	}
+func (s *suite) wantInactive(t testing.TB, value, description string) {
+	t.Helper()
+	result, err := s.introspector.Introspect(t.Context(), value)
+	wantSuccess(t, "introspection", err)
 	if result.Active {
-		return fmt.Errorf("a token %s is active", description)
+		t.Fatalf("a token %s is active", description)
 	}
-	return nil
 }
 
 func onlyAllowed(scope string, allowed []string) error {

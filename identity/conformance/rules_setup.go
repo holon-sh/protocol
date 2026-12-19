@@ -1,9 +1,9 @@
 package conformance
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"testing"
 	"time"
 
 	"github.com/holon-sh/protocol/identity/invitation"
@@ -15,39 +15,29 @@ const (
 	expiringLifetime   = time.Second
 )
 
-func (s *suite) checkInvitation(ctx context.Context) error {
-	capabilities, err := s.users.Capabilities(ctx)
-	if err != nil {
-		return err
-	}
-	group, err := s.permissionGroup(ctx)
-	if err != nil {
-		return err
-	}
+func (s *suite) invite(t testing.TB, request invitation.Invitation) invitation.Result {
+	t.Helper()
+	result, err := s.invitations.Invite(t.Context(), request)
+	wantSuccess(t, "invite", err)
+	s.deleteAfter(t, result.UserID)
+	return result
+}
+
+func (s *suite) checkInvitation(t testing.TB) {
+	capabilities, err := s.users.Capabilities(t.Context())
+	wantSuccess(t, "capabilities", err)
+	group := s.permissionGroup(t)
 	request := invitation.Invitation{Email: uniqueEmail(), Groups: []string{group.ID}, Lifetime: invitationLifetime}
-	result, err := s.invitations.Invite(ctx, request)
-	if err != nil {
-		return fmt.Errorf("invite: %w", err)
-	}
-	defer s.deleteUser(ctx, result.UserID)
-	if err := validateResult(result, capabilities, request.Lifetime, time.Now()); err != nil {
-		return err
-	}
-	user, err := s.users.GetUser(ctx, result.UserID)
-	if err != nil {
-		return fmt.Errorf("get the invited user: %w", err)
-	}
+	result := s.invite(t, request)
+	wantSuccess(t, "invitation result", validateResult(result, capabilities, request.Lifetime, time.Now()))
+	user, err := s.users.GetUser(t.Context(), result.UserID)
+	wantSuccess(t, "get the invited user", err)
 	if user.UserName != request.Email || !holdsRef(user.Groups, group.ID) {
-		return fmt.Errorf("invited user %s holds groups %+v", user.UserName, user.Groups)
+		t.Fatalf("invited user %s holds groups %+v", user.UserName, user.Groups)
 	}
-	repeated, err := s.invitations.Invite(ctx, request)
-	if err != nil {
-		return fmt.Errorf("repeat invite: %w", err)
+	if repeated := s.invite(t, request); repeated.UserID != result.UserID {
+		t.Fatalf("a repeat invited user %q, want %q", repeated.UserID, result.UserID)
 	}
-	if repeated.UserID != result.UserID {
-		return fmt.Errorf("a repeat invited user %q, want %q", repeated.UserID, result.UserID)
-	}
-	return nil
 }
 
 func validateResult(result invitation.Result, capabilities scim.Capabilities, lifetime time.Duration, now time.Time) error {
@@ -64,70 +54,48 @@ func validateResult(result invitation.Result, capabilities scim.Capabilities, li
 	return nil
 }
 
-func (s *suite) checkTemporaryPassword(ctx context.Context) error {
-	person, signIn, err := s.createSignIn(ctx)
-	if err != nil {
-		return err
-	}
-	defer s.deleteUser(ctx, person.ID)
+func (s *suite) checkTemporaryPassword(t testing.TB) {
+	person, signIn := s.createSignIn(t)
 	reused := signIn
 	reused.NewPassword = signIn.Password
-	if _, err := s.authorize(ctx, reused); err == nil {
-		return errors.New("the issuer accepted the temporary password as the new one")
+	if _, err := s.authorize(t, reused); err == nil {
+		t.Fatalf("the issuer accepted the temporary password as the new one")
 	}
-	if _, err := s.authorize(ctx, signIn); err != nil {
-		return fmt.Errorf("first sign-in with a new password: %w", err)
-	}
-	return s.wantSetUp(ctx, person.ID)
+	_, err := s.authorize(t, signIn)
+	wantSuccess(t, "first sign-in with a new password", err)
+	s.wantSetUp(t, person.ID)
 }
 
-func (s *suite) wantSetUp(ctx context.Context, userID string) error {
-	user, err := s.users.GetUser(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("get: %w", err)
-	}
+func (s *suite) wantSetUp(t testing.TB, userID string) {
+	t.Helper()
+	user, err := s.users.GetUser(t.Context(), userID)
+	wantSuccess(t, "get", err)
 	if user.Holon == nil || user.Holon.PendingSetup {
-		return fmt.Errorf("the person finished setting up but pendingSetup is %+v", user.Holon)
+		t.Fatalf("the person finished setting up but pendingSetup is %+v", user.Holon)
 	}
 	if user.Name == nil || *user.Name != personName {
-		return fmt.Errorf("the name collected at sign-in is %+v, want %+v", user.Name, personName)
+		t.Fatalf("the name collected at sign-in is %+v, want %+v", user.Name, personName)
 	}
-	return nil
 }
 
-func (s *suite) checkInvitationLink(ctx context.Context) error {
+func (s *suite) checkInvitationLink(t testing.TB) {
 	email := uniqueEmail()
-	result, err := s.invitations.Invite(ctx, invitation.Invitation{Email: email, Lifetime: invitationLifetime})
-	if err != nil {
-		return fmt.Errorf("invite: %w", err)
-	}
-	defer s.deleteUser(ctx, result.UserID)
+	result := s.invite(t, invitation.Invitation{Email: email, Lifetime: invitationLifetime})
 	if !result.Sent {
-		return skipReason("the backend cannot send mail, so there is no link to follow")
+		t.Skip("the backend cannot send mail, so there is no link to follow")
 	}
 	link := SignInRequest{Invitation: true, UserName: email, NewPassword: temporaryPassword(), Name: &personName}
-	if _, err := s.cfg.SignIn(ctx, link); err != nil {
-		return fmt.Errorf("following the link: %w", err)
-	}
-	if err := s.wantSetUp(ctx, result.UserID); err != nil {
-		return err
-	}
+	_, err := s.cfg.SignIn(t.Context(), link)
+	wantSuccess(t, "following the link", err)
+	s.wantSetUp(t, result.UserID)
 	link.NewPassword = temporaryPassword()
-	if _, err := s.cfg.SignIn(ctx, link); err == nil {
-		return errors.New("the link was accepted after the person finished setting up")
+	if _, err := s.cfg.SignIn(t.Context(), link); err == nil {
+		t.Fatalf("the link was accepted after the person finished setting up")
 	}
-	expiring := uniqueEmail()
-	short, err := s.invitations.Invite(ctx, invitation.Invitation{Email: expiring, Lifetime: expiringLifetime})
-	if err != nil {
-		return fmt.Errorf("invite: %w", err)
+	link.UserName = uniqueEmail()
+	expiring := s.invite(t, invitation.Invitation{Email: link.UserName, Lifetime: expiringLifetime})
+	wantSuccess(t, "wait for the link to expire", s.wait(t.Context(), time.Until(expiring.ExpiresAt)+time.Second))
+	if _, err := s.cfg.SignIn(t.Context(), link); err == nil {
+		t.Fatalf("the link was accepted after its lifetime")
 	}
-	defer s.deleteUser(ctx, short.UserID)
-	if err := s.wait(ctx, time.Until(short.ExpiresAt)+time.Second); err != nil {
-		return err
-	}
-	link.UserName = expiring
-	if _, err := s.cfg.SignIn(ctx, link); err == nil {
-		return errors.New("the link was accepted after its lifetime")
-	}
-	return nil
 }

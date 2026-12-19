@@ -2,43 +2,32 @@ package toolcall_test
 
 import (
 	"encoding/json"
-	"encoding/json/jsontext"
-	"os"
+	"strings"
 	"testing"
 
-	"github.com/holon-sh/protocol"
 	"github.com/holon-sh/protocol/toolcall"
 )
 
-func TestCases(t *testing.T) {
-	data, err := os.ReadFile("cases.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases []struct {
-		Description string         `json:"description"`
-		Call        jsontext.Value `json:"call"`
-		Valid       bool           `json:"valid"`
-	}
-	if err := protocol.DecodeJSONStrict(data, &cases); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range cases {
-		t.Run(c.Description, func(t *testing.T) {
+func TestCall(t *testing.T) {
+	app, tool := strings.Repeat("a", 49), strings.Repeat("a", 1024)
+	for _, test := range []struct{ name, call, app, tool string }{
+		{"a call", `{"app":"reports","name":"send_digest","arguments":{"channel":"C1","thread":null}}`, "reports", "send_digest"},
+		{"an app name of 49 characters and a tool name of 1024 bytes", `{"app":"` + app + `","name":"` + tool + `","arguments":{}}`, app, tool},
+		{name: "an app name with capitals", call: `{"app":"Reports","name":"send_digest","arguments":{}}`},
+		{name: "an app name of 50 characters", call: `{"app":"` + app + `a","name":"send_digest","arguments":{}}`},
+		{name: "a reserved app name", call: `{"app":"mcp","name":"send_digest","arguments":{}}`},
+		{name: "an empty tool name", call: `{"app":"reports","name":"","arguments":{}}`},
+		{name: "a tool name of 1025 bytes", call: `{"app":"reports","name":"` + tool + `a","arguments":{}}`},
+		{name: "a tool name with a line break", call: `{"app":"reports","name":"send\ndigest","arguments":{}}`},
+		{name: "a member beyond app, name and arguments", call: `{"app":"reports","name":"send_digest","arguments":{},"meta":{}}`},
+		{name: "no arguments member", call: `{"app":"reports","name":"send_digest"}`},
+		{name: "null arguments", call: `{"app":"reports","name":"send_digest","arguments":null}`},
+		{name: "arguments that are not an object", call: `{"app":"reports","name":"send_digest","arguments":[]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			var call toolcall.Call
-			err := json.Unmarshal(c.Call, &call)
-			if (err == nil) != c.Valid {
-				t.Fatalf("Unmarshal(%s) = %v, want valid %t", c.Call, err, c.Valid)
-			}
-			if !c.Valid {
-				return
-			}
-			var want struct{ App, Name string }
-			if err := json.Unmarshal(c.Call, &want); err != nil {
-				t.Fatal(err)
-			}
-			if call.App != want.App || call.Name != want.Name {
-				t.Fatalf("Unmarshal(%s) = %+v", c.Call, call)
+			if err := json.Unmarshal([]byte(test.call), &call); (err == nil) != (test.app != "") || call.App != test.app || call.Name != test.tool {
+				t.Fatalf("Unmarshal(%s) = %+v, %v", test.call, call, err)
 			}
 		})
 	}

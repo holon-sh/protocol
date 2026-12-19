@@ -6,6 +6,7 @@ package conformance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
@@ -78,7 +79,7 @@ type SignInRequest struct {
 type rule struct {
 	name    string
 	browser bool
-	check   func(*suite, context.Context) error
+	check   func(*suite, testing.TB)
 }
 
 var rules = []rule{
@@ -123,14 +124,7 @@ func runRules(t *testing.T, s *suite) {
 			if r.browser && s.cfg.SignIn == nil {
 				t.Skipf("%s: Config.SignIn is not set", r.name)
 			}
-			err := r.check(s, t.Context())
-			var reason skipReason
-			if errors.As(err, &reason) {
-				t.Skipf("%s: %s", r.name, reason)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			r.check(s, t)
 		})
 	}
 }
@@ -144,9 +138,44 @@ func wait(ctx context.Context, duration time.Duration) error {
 	}
 }
 
-type skipReason string
+// in names what a rule was doing in front of whatever it fails with.
+type in struct {
+	testing.TB
+	context string
+}
 
-func (r skipReason) Error() string { return string(r) }
+func (t in) Fatalf(format string, args ...any) {
+	t.Helper()
+	t.TB.Fatalf("%s: %s", t.context, fmt.Sprintf(format, args...))
+}
+
+func wantSuccess(t testing.TB, action string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", action, err)
+	}
+}
+
+func wantError(t testing.TB, action string, err, want error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s succeeded, want %v", action, want)
+	}
+	if !errors.Is(err, want) {
+		t.Fatalf("%s: %v, want %v", action, err, want)
+	}
+}
+
+func wantRefused(t testing.TB, action string, err error, code string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s succeeded, want %s", action, code)
+	}
+	var refused *rejection
+	if !errors.As(err, &refused) || refused.Code != code {
+		t.Fatalf("%s: %v, want %s", action, err, code)
+	}
+}
 
 type suite struct {
 	wait          func(context.Context, time.Duration) error

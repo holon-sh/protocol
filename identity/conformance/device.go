@@ -2,10 +2,10 @@ package conformance
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"net/url"
+	"testing"
 	"time"
 )
 
@@ -47,37 +47,25 @@ func (d deviceAuthorization) validate() error {
 // resource, with offline_access, which must yield a refresh token.
 //
 // [RFC 8628 §3]: https://www.rfc-editor.org/rfc/rfc8628.html#section-3
-func (s *suite) deviceToken(ctx context.Context, person SignInRequest) (token, error) {
+func (s *suite) deviceToken(t testing.TB, person SignInRequest) token {
+	t.Helper()
 	client := s.cliClient()
-	document, err := s.discover(ctx)
-	if err != nil {
-		return token{}, err
-	}
 	var device deviceAuthorization
 	request := url.Values{"scope": {"openid offline_access"}}
-	if err := s.post(ctx, document.DeviceAuthorizationEndpoint, client, request, &device); err != nil {
-		return token{}, fmt.Errorf("device authorization request: %w", err)
-	}
-	if err := device.validate(); err != nil {
-		return token{}, err
-	}
+	err := s.post(t.Context(), s.discover(t).DeviceAuthorizationEndpoint, client, request, &device)
+	wantSuccess(t, "device authorization request", err)
+	wantSuccess(t, "device authorization response", device.validate())
 	poll := url.Values{"grant_type": {deviceGrantType}, "device_code": {device.DeviceCode}}
-	_, err = s.exchange(ctx, client, poll)
-	if err := wantRefused("a poll before sign-in", err, "authorization_pending"); err != nil {
-		return token{}, err
-	}
+	_, err = s.exchange(t, client, poll)
+	wantRefused(t, "a poll before sign-in", err, "authorization_pending")
 	person.AuthorizationURL, person.UserCode = cmp.Or(device.VerificationURIComplete, device.VerificationURI), device.UserCode
-	if _, err := s.cfg.SignIn(ctx, person); err != nil {
-		return token{}, fmt.Errorf("sign-in: %w", err)
-	}
-	issued, err := s.pollDevice(ctx, client, device, poll)
-	if err != nil {
-		return token{}, fmt.Errorf("device token poll: %w", err)
-	}
+	_, err = s.cfg.SignIn(t.Context(), person)
+	wantSuccess(t, "device sign-in", err)
+	issued := s.pollDevice(t, client, device, poll)
 	if issued.RefreshToken == "" {
-		return token{}, errors.New("the device grant with offline_access issued no refresh token")
+		t.Fatalf("the device grant with offline_access issued no refresh token")
 	}
-	return issued, nil
+	return issued
 }
 
 // checkCLIClient takes a device grant and refreshes it for the resource, which also shows that a refusal below can
@@ -88,42 +76,19 @@ func (s *suite) deviceToken(ctx context.Context, person SignInRequest) (token, e
 // [OpenID Connect Core 1.0 §8]: https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes
 // [RFC 6749 §5.2]: https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2
 // [RFC 7009 §2.1]: https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1
-func (s *suite) checkCLIClient(ctx context.Context) error {
-	client := s.cliClient()
-	resource := s.cfg.Resource.Audience
-	document, err := s.discover(ctx)
-	if err != nil {
-		return err
-	}
-	issued, err := s.deviceToken(ctx, SignInRequest{})
-	if err != nil {
-		return err
-	}
-	refreshed, err := s.refresh(ctx, client, issued.RefreshToken, resource)
-	if err != nil {
-		return fmt.Errorf("refresh before revocation: %w", err)
-	}
-	cli, err := s.wantActive(ctx, refreshed.AccessToken, s.cfg.CLIClientID, resource)
-	if err != nil {
-		return err
-	}
-	signedIn, err := s.browserToken(ctx, SignInRequest{})
-	if err != nil {
-		return err
-	}
-	browser, err := s.wantActive(ctx, signedIn.AccessToken, s.cfg.BrowserClientID, resource)
-	if err != nil {
-		return err
-	}
+func (s *suite) checkCLIClient(t testing.TB) {
+	client, resource := s.cliClient(), s.cfg.Resource.Audience
+	issued := s.deviceToken(t, SignInRequest{})
+	refreshed, cli := s.wantRefreshed(in{t, "refresh before revocation"}, client, issued.RefreshToken, resource)
+	signedIn := s.browserToken(t, SignInRequest{})
+	browser := s.wantActive(t, signedIn.AccessToken, s.cfg.BrowserClientID, resource)
 	if browser.Subject != cli.Subject {
-		return fmt.Errorf("one person has sub %q at the cli client and %q at the browser client", cli.Subject, browser.Subject)
+		t.Fatalf("one person has sub %q at the cli client and %q at the browser client", cli.Subject, browser.Subject)
 	}
 	revocation := url.Values{"token": {refreshed.RefreshToken}, "token_type_hint": {"refresh_token"}}
-	if err := s.post(ctx, document.RevocationEndpoint, client, revocation, nil); err != nil {
-		return fmt.Errorf("revocation request: %w", err)
-	}
-	_, err = s.refresh(ctx, client, refreshed.RefreshToken, resource)
-	return wantRefused("a revoked refresh token", err, "invalid_grant")
+	wantSuccess(t, "revocation request", s.post(t.Context(), s.discover(t).RevocationEndpoint, client, revocation, nil))
+	_, err := s.refresh(t, client, refreshed.RefreshToken, resource)
+	wantRefused(t, "a revoked refresh token", err, "invalid_grant")
 }
 
 // pollDevice repeats the request of [RFC 8628 §3.4], at the interval of [RFC 8628 §3.2] and backing off as
@@ -132,24 +97,22 @@ func (s *suite) checkCLIClient(ctx context.Context) error {
 // [RFC 8628 §3.2]: https://www.rfc-editor.org/rfc/rfc8628.html#section-3.2
 // [RFC 8628 §3.4]: https://www.rfc-editor.org/rfc/rfc8628.html#section-3.4
 // [RFC 8628 §3.5]: https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5
-func (s *suite) pollDevice(ctx context.Context, client oauthClient, device deviceAuthorization, poll url.Values) (token, error) {
+func (s *suite) pollDevice(t testing.TB, client oauthClient, device deviceAuthorization, poll url.Values) token {
+	t.Helper()
 	interval := time.Duration(cmp.Or(device.Interval, defaultPollSeconds)) * time.Second
 	for remaining := time.Duration(device.ExpiresIn) * time.Second; remaining > 0; remaining -= interval {
-		if err := s.wait(ctx, interval); err != nil {
-			return token{}, err
+		wantSuccess(t, "device token poll", s.wait(t.Context(), interval))
+		issued, err := s.exchange(t, client, poll)
+		if err == nil {
+			return issued
 		}
-		issued, err := s.exchange(ctx, client, poll)
 		var refused *rejection
-		switch {
-		case err == nil:
-			return issued, nil
-		case !errors.As(err, &refused):
-			return token{}, err
-		case refused.Code == "slow_down":
+		if errors.As(err, &refused) && refused.Code == "slow_down" {
 			interval += slowDownIncrement
-		case refused.Code != "authorization_pending":
-			return token{}, err
+			continue
 		}
+		wantRefused(t, "device token poll", err, "authorization_pending")
 	}
-	return token{}, errors.New("the device code expired while polling")
+	t.Fatalf("the device code expired while polling")
+	return token{}
 }
