@@ -2,9 +2,10 @@ package conformance
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,33 @@ func newTestSuite(t *testing.T, p *provider) *suite {
 	return s
 }
 
+// verdict stands in for the test a rule fails or skips, and keeps the message.
+type verdict struct {
+	testing.TB
+	failure, skip string
+}
+
+func (v *verdict) Fatalf(format string, args ...any) {
+	v.failure = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func (v *verdict) Skip(args ...any) {
+	v.skip = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+
+func judge(t *testing.T, p *provider, check func(*suite, testing.TB)) *verdict {
+	t.Helper()
+	s, v, done := newTestSuite(t, p), &verdict{TB: t}, make(chan struct{})
+	go func() {
+		defer close(done)
+		check(s, v)
+	}()
+	<-done
+	return v
+}
+
 func TestRunPassesAConformantBackend(t *testing.T) {
 	runRules(t, newTestSuite(t, newProvider(t, faults{})))
 }
@@ -37,7 +65,7 @@ func TestRunSkipsBrowserRulesWithoutTheHook(t *testing.T) {
 func TestEveryRuleIsDetected(t *testing.T) {
 	for _, test := range []struct {
 		name   string
-		check  func(*suite, context.Context) error
+		check  func(*suite, testing.TB)
 		faults faults
 		want   string
 	}{
@@ -103,54 +131,47 @@ func TestEveryRuleIsDetected(t *testing.T) {
 		{"link never expires", (*suite).checkInvitationLink, faults{linkNeverExpires: true}, "after its lifetime"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := test.check(newTestSuite(t, newProvider(t, test.faults)), t.Context())
-			if err == nil {
-				t.Fatal("the rule passed")
-			}
-			if !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("the rule failed for another reason: %v", err)
+			if v := judge(t, newProvider(t, test.faults), test.check); v.failure == "" || !strings.Contains(v.failure, test.want) {
+				t.Fatalf("the rule failed with %q, want %q", v.failure, test.want)
 			}
 		})
 	}
 }
 
 func TestConformantVariants(t *testing.T) {
-	t.Run("an issuer may mint an inactive token for an unregistered audience", func(t *testing.T) {
-		s := newTestSuite(t, newProvider(t, faults{mintUnregistered: true}))
-		if err := s.checkUnregisteredAudience(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Run("a backend without mail passes the invitation rule and skips the link", func(t *testing.T) {
-		s := newTestSuite(t, newProvider(t, faults{noMail: true}))
-		if err := s.checkInvitation(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		var reason skipReason
-		if err := s.checkInvitationLink(t.Context()); !errors.As(err, &reason) {
-			t.Fatalf("link rule: %v", err)
-		}
-	})
-}
-
-func TestDeviceGrantVariants(t *testing.T) {
 	for _, test := range []struct {
 		name      string
+		check     func(*suite, testing.TB)
 		faults    faults
 		slowDowns int
+		skips     bool
 	}{
-		{name: "an issuer without a complete verification URI", faults: faults{noCompleteVerificationURI: true}},
-		{name: "an issuer that asks for slower polling", faults: faults{slowDownOnce: true}, slowDowns: 1},
+		{name: "an issuer may mint an inactive token for an unregistered audience", check: (*suite).checkUnregisteredAudience, faults: faults{mintUnregistered: true}},
+		{name: "a backend without mail passes the invitation rule", check: (*suite).checkInvitation, faults: faults{noMail: true}},
+		{name: "a backend without mail skips the link rule", check: (*suite).checkInvitationLink, faults: faults{noMail: true}, skips: true},
+		{name: "an issuer without a complete verification URI", check: (*suite).checkCLIClient, faults: faults{noCompleteVerificationURI: true}},
+		{name: "an issuer that asks for slower polling", check: (*suite).checkCLIClient, faults: faults{slowDownOnce: true}, slowDowns: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			p := newProvider(t, test.faults)
-			if err := newTestSuite(t, p).checkCLIClient(t.Context()); err != nil {
-				t.Fatal(err)
+			if v := judge(t, p, test.check); v.failure != "" || (v.skip != "") != test.skips || p.slowDowns != test.slowDowns {
+				t.Fatalf("failed with %q, skipped with %q, slow_down answered %d times", v.failure, v.skip, p.slowDowns)
 			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			if p.slowDowns != test.slowDowns {
-				t.Fatalf("slow_down answered %d times, want %d", p.slowDowns, test.slowDowns)
+		})
+	}
+}
+
+func wantRejected[T any](t *testing.T, valid T, validate func(T) error, changes map[string]func(*T)) {
+	t.Helper()
+	if err := validate(valid); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			changed := valid
+			change(&changed)
+			if validate(changed) == nil {
+				t.Fatal("accepted")
 			}
 		})
 	}
@@ -158,24 +179,13 @@ func TestDeviceGrantVariants(t *testing.T) {
 
 func TestDeviceAuthorizationValidate(t *testing.T) {
 	valid := deviceAuthorization{DeviceCode: "d", UserCode: "u", VerificationURI: "https://issuer.example/verify", ExpiresIn: 600}
-	if err := valid.validate(); err != nil {
-		t.Fatal(err)
-	}
-	for name, change := range map[string]func(*deviceAuthorization){
+	wantRejected(t, valid, deviceAuthorization.validate, map[string]func(*deviceAuthorization){
 		"no device code":    func(d *deviceAuthorization) { d.DeviceCode = "" },
 		"no user code":      func(d *deviceAuthorization) { d.UserCode = "" },
 		"plain HTTP":        func(d *deviceAuthorization) { d.VerificationURI = "http://issuer.example/verify" },
 		"no expiry":         func(d *deviceAuthorization) { d.ExpiresIn = 0 },
 		"negative interval": func(d *deviceAuthorization) { d.Interval = -1 },
-	} {
-		t.Run(name, func(t *testing.T) {
-			device := valid
-			change(&device)
-			if err := device.validate(); err == nil {
-				t.Fatal("accepted")
-			}
-		})
-	}
+	})
 }
 
 func TestNewSuiteRejects(t *testing.T) {
@@ -185,24 +195,17 @@ func TestNewSuiteRejects(t *testing.T) {
 		ServiceAccountClientID: "service", ServiceAccountClientSecret: "secret",
 		Resource: Resource{Audience: "https://resource.example", Scopes: []string{"read"}}, HTTP: http.DefaultClient,
 	}
-	if _, err := newSuite(valid); err != nil {
-		t.Fatal(err)
+	validate := func(cfg Config) error {
+		_, err := newSuite(cfg)
+		return err
 	}
-	for name, change := range map[string]func(*Config){
+	wantRejected(t, valid, validate, map[string]func(*Config){
 		"no service account": func(c *Config) { c.ServiceAccountClientID = "" },
 		"plain HTTP adapter": func(c *Config) { c.Adapter = "http://adapter.example" },
 		"hook without redirect": func(c *Config) {
 			c.SignIn = func(context.Context, SignInRequest) (*url.URL, error) { return nil, nil }
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg := valid
-			change(&cfg)
-			if _, err := newSuite(cfg); err == nil {
-				t.Fatal("accepted")
-			}
-		})
-	}
+	})
 }
 
 func TestPKCEChallengeMatchesTheRFCVector(t *testing.T) {
@@ -217,10 +220,9 @@ func TestDiscoveryValidate(t *testing.T) {
 		TokenEndpoint: "https://issuer.example/t", RevocationEndpoint: "https://issuer.example/r", EndSessionEndpoint: "https://issuer.example/e", JWKSURI: "https://issuer.example/k",
 		CodeChallengeMethods: []string{"plain", "S256"},
 	}
-	if err := valid.validate("https://issuer.example"); err != nil {
-		t.Fatal(err)
-	}
-	for name, change := range map[string]func(*discovery){
+	validate := func(d discovery) error { return d.validate("https://issuer.example") }
+	wantRejected(t, valid, validate, map[string]func(*discovery){
+		"another issuer":         func(d *discovery) { d.Issuer = "https://issuer.example/" },
 		"no authorization":       func(d *discovery) { d.AuthorizationEndpoint = "" },
 		"no device":              func(d *discovery) { d.DeviceAuthorizationEndpoint = "" },
 		"no revocation":          func(d *discovery) { d.RevocationEndpoint = "" },
@@ -229,15 +231,7 @@ func TestDiscoveryValidate(t *testing.T) {
 		"plain HTTP token":       func(d *discovery) { d.TokenEndpoint = "http://issuer.example/t" },
 		"plain PKCE only":        func(d *discovery) { d.CodeChallengeMethods = []string{"plain"} },
 		"no client_secret_basic": func(d *discovery) { d.TokenEndpointAuth = []string{"private_key_jwt"} },
-	} {
-		t.Run(name, func(t *testing.T) {
-			document := valid
-			change(&document)
-			if err := document.validate("https://issuer.example"); err == nil {
-				t.Fatal("accepted")
-			}
-		})
-	}
+	})
 }
 
 func TestAuthorizationCode(t *testing.T) {
@@ -261,16 +255,14 @@ func TestAuthorizationCode(t *testing.T) {
 
 func TestValidateResult(t *testing.T) {
 	now := time.Unix(1000, 0)
-	for name, result := range map[string]invitation.Result{
-		"no user":                      {Sent: true, ExpiresAt: now.Add(time.Hour)},
-		"not sent with the capability": {UserID: "u"},
-		"already expired":              {UserID: "u", Sent: true, ExpiresAt: now},
-		"outlives the lifetime":        {UserID: "u", Sent: true, ExpiresAt: now.Add(2 * time.Hour)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if err := validateResult(result, scim.Capabilities{Invitations: true}, time.Hour, now); err == nil {
-				t.Fatal("accepted")
-			}
-		})
+	valid := invitation.Result{UserID: "u", Sent: true, ExpiresAt: now.Add(time.Hour)}
+	validate := func(result invitation.Result) error {
+		return validateResult(result, scim.Capabilities{Invitations: true}, time.Hour, now)
 	}
+	wantRejected(t, valid, validate, map[string]func(*invitation.Result){
+		"no user":                      func(r *invitation.Result) { r.UserID = "" },
+		"not sent with the capability": func(r *invitation.Result) { r.Sent = false },
+		"already expired":              func(r *invitation.Result) { r.ExpiresAt = now },
+		"outlives the lifetime":        func(r *invitation.Result) { r.ExpiresAt = now.Add(2 * time.Hour) },
+	})
 }

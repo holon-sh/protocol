@@ -21,18 +21,14 @@ func serve(t *testing.T, backend Backend) *Client {
 }
 
 func TestClientReachesAnIDWithReservedCharacters(t *testing.T) {
-	backend := newFakeBackend()
-	backend.users["a/b c"] = User{ID: "a/b c"}
-	user, err := serve(t, backend).GetUser(t.Context(), "a/b c")
+	user, err := serve(t, &fakeBackend{user: User{ID: "a/b c"}}).GetUser(t.Context(), "a/b c")
 	if err != nil || user.ID != "a/b c" {
 		t.Fatalf("get %+v, %v", user, err)
 	}
 }
 
 func TestClientFindsAUser(t *testing.T) {
-	backend := newFakeBackend()
-	backend.users["u1"] = User{ID: "u1", UserName: `a"b@example.test`}
-	client := serve(t, backend)
+	client := serve(t, &fakeBackend{user: User{ID: "u1", UserName: `a"b@example.test`}})
 	if user, err := client.FindUser(t.Context(), `a"b@example.test`); err != nil || user.ID != "u1" {
 		t.Fatalf("found %+v, %v", user, err)
 	}
@@ -53,7 +49,7 @@ func TestClientMapsErrors(t *testing.T) {
 		{"unavailable", errors.New("private provider failure"), ErrUnavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client := serve(t, failingBackend{test.err})
+			client := serve(t, &fakeBackend{err: test.err})
 			ctx := t.Context()
 			remove := Patch{Operations: []Operation{{Op: "remove", Path: "x"}}}
 			_, capabilitiesErr := client.Capabilities(ctx)

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/holon-sh/protocol/identity/internal/adapter"
@@ -39,11 +40,7 @@ func Handler(backend Backend, bearer string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /scim/v2/ServiceProviderConfig", func(w http.ResponseWriter, r *http.Request) {
 		capabilities, err := backend.Capabilities(r.Context())
-		if err != nil {
-			failWith(w, err)
-			return
-		}
-		respond(w, http.StatusOK, serviceProviderConfig{
+		answer(w, err, serviceProviderConfig{
 			Schemas: []string{schemaServiceProviderConfig, schemaCapabilities},
 			Patch:   supported{Supported: true}, Filter: filtering{Supported: true, MaxResults: maxCount},
 			Holon: capabilities,
@@ -57,11 +54,7 @@ func Handler(backend Backend, bearer string) http.Handler {
 	})
 	mux.HandleFunc("GET /scim/v2/Users/{id}", func(w http.ResponseWriter, r *http.Request) {
 		user, err := backend.GetUser(r.Context(), r.PathValue("id"))
-		if err != nil {
-			failWith(w, err)
-			return
-		}
-		respond(w, http.StatusOK, userResponse(user))
+		answer(w, err, userResponse(user))
 	})
 	mux.HandleFunc("PATCH /scim/v2/Users/{id}", func(w http.ResponseWriter, r *http.Request) {
 		patch(w, r, backend.PatchUser, userResponse)
@@ -166,16 +159,12 @@ func list[T, W any](w http.ResponseWriter, r *http.Request, run func(context.Con
 		return
 	}
 	result, err := run(r.Context(), start, count)
-	if err != nil {
-		failWith(w, err)
-		return
-	}
 	resources := make([]W, len(result.Resources))
 	for i, resource := range result.Resources {
 		resources[i] = wrap(resource)
 	}
 	page := Page[W]{TotalResults: result.TotalResults, StartIndex: start, ItemsPerPage: len(resources), Resources: resources}
-	respond(w, http.StatusOK, listResponse[W]{Page: page, Schemas: []string{schemaListResponse}})
+	answer(w, err, listResponse[W]{Page: page, Schemas: []string{schemaListResponse}})
 }
 
 func patch[T, W any](w http.ResponseWriter, r *http.Request, run func(context.Context, string, Patch) (T, error), wrap func(T) W) {
@@ -188,11 +177,7 @@ func patch[T, W any](w http.ResponseWriter, r *http.Request, run func(context.Co
 		return
 	}
 	result, err := run(r.Context(), r.PathValue("id"), request.Patch)
-	if err != nil {
-		failWith(w, err)
-		return
-	}
-	respond(w, http.StatusOK, wrap(result))
+	answer(w, err, wrap(result))
 }
 
 func pagination(query url.Values) (int, int, error) {
@@ -214,6 +199,24 @@ func read(w http.ResponseWriter, r *http.Request, output any, schemas *[]string,
 		return false
 	}
 	return true
+}
+
+func parseUserName(expression string) (string, bool) {
+	fields := strings.SplitN(expression, " ", 3)
+	var value string
+	if len(fields) != 3 || !strings.EqualFold(fields[0], "userName") || !strings.EqualFold(fields[1], "eq") || !strings.HasPrefix(fields[2], `"`) ||
+		json.Unmarshal([]byte(fields[2]), &value) != nil || value == "" {
+		return "", false
+	}
+	return value, true
+}
+
+func answer(w http.ResponseWriter, err error, value any) {
+	if err != nil {
+		failWith(w, err)
+		return
+	}
+	respond(w, http.StatusOK, value)
 }
 
 func failFilter(w http.ResponseWriter) {

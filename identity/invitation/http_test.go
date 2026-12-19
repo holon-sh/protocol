@@ -1,6 +1,7 @@
 package invitation
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,8 @@ func (f backendFunc) Invite(_ context.Context, invitation Invitation) (Result, e
 }
 
 func TestLifetimeIsIntegerSeconds(t *testing.T) {
-	data, err := json.Marshal(Invitation{Email: "a@example.test", Groups: []string{"g1"}, Lifetime: 90 * time.Minute})
+	want := Invitation{Email: "a@example.test", Groups: []string{"g1"}, Lifetime: 90 * time.Minute}
+	data, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,12 +33,8 @@ func TestLifetimeIsIntegerSeconds(t *testing.T) {
 		t.Fatalf("marshal %s, want %s", got, want)
 	}
 	var invitation Invitation
-	if err := json.Unmarshal(data, &invitation); err != nil {
-		t.Fatal(err)
-	}
-	want := Invitation{Email: "a@example.test", Groups: []string{"g1"}, Lifetime: 90 * time.Minute}
-	if !reflect.DeepEqual(invitation, want) {
-		t.Fatalf("unmarshal %+v", invitation)
+	if err := json.Unmarshal(data, &invitation); err != nil || !reflect.DeepEqual(invitation, want) {
+		t.Fatalf("unmarshal %+v, %v", invitation, err)
 	}
 	for _, body := range []string{
 		`{"email":"a@example.test","lifetime":1.5}`,
@@ -85,21 +83,9 @@ func TestHandler(t *testing.T) {
 				reached = true
 				return Result{UserID: "u1", Sent: true}, test.backendErr
 			}), bearer)
-			method := test.method
-			if method == "" {
-				method = "POST"
-			}
-			request := httptest.NewRequestWithContext(t.Context(), method, "https://adapter.example/v1/invitations", strings.NewReader(test.body))
-			credential := test.credential
-			if credential == "" {
-				credential = "Bearer " + bearer
-			}
-			request.Header.Set("Authorization", credential)
-			contentType := test.contentType
-			if contentType == "" {
-				contentType = "application/json"
-			}
-			request.Header.Set("Content-Type", contentType)
+			request := httptest.NewRequestWithContext(t.Context(), cmp.Or(test.method, "POST"), "https://adapter.example/v1/invitations", strings.NewReader(test.body))
+			request.Header.Set("Authorization", cmp.Or(test.credential, "Bearer "+bearer))
+			request.Header.Set("Content-Type", cmp.Or(test.contentType, "application/json"))
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, request)
 			if response.Code != test.status || reached != test.reached {
@@ -116,26 +102,20 @@ func TestHandler(t *testing.T) {
 }
 
 func TestClient(t *testing.T) {
-	expires := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	for _, test := range []struct {
-		name    string
-		backend backendFunc
-		want    Result
-		err     error
+		name            string
+		backendErr, err error
+		want            Result
 	}{
-		{
-			name:    "sent",
-			backend: func(Invitation) (Result, error) { return Result{UserID: "u1", Sent: true, ExpiresAt: expires}, nil },
-			want:    Result{UserID: "u1", Sent: true, ExpiresAt: expires},
-		},
-		{name: "refused", backend: func(Invitation) (Result, error) { return Result{}, ErrInvalid }, err: ErrInvalid},
-		{name: "unavailable", backend: func(Invitation) (Result, error) { return Result{}, errors.New("failure") }, err: ErrUnavailable},
+		{name: "sent", want: Result{UserID: "u1", Sent: true, ExpiresAt: time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)}},
+		{name: "refused", backendErr: ErrInvalid, err: ErrInvalid},
+		{name: "unavailable", backendErr: errors.New("failure"), err: ErrUnavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var seen Invitation
 			server := httptest.NewTLSServer(Handler(backendFunc(func(invitation Invitation) (Result, error) {
 				seen = invitation
-				return test.backend(invitation)
+				return test.want, test.backendErr
 			}), bearer))
 			defer server.Close()
 			client, err := NewClient(server.URL+"/", bearer, server.Client())
@@ -144,11 +124,8 @@ func TestClient(t *testing.T) {
 			}
 			sent := Invitation{Email: "a@example.test", Groups: []string{"g1"}, Lifetime: time.Hour}
 			got, err := client.Invite(t.Context(), sent)
-			if !errors.Is(err, test.err) || !got.ExpiresAt.Equal(test.want.ExpiresAt) || got.UserID != test.want.UserID || got.Sent != test.want.Sent {
-				t.Fatalf("invite %+v, %v; want %+v, %v", got, err, test.want, test.err)
-			}
-			if !reflect.DeepEqual(seen, sent) {
-				t.Fatalf("backend saw %+v", seen)
+			if !errors.Is(err, test.err) || !reflect.DeepEqual(got, test.want) || !reflect.DeepEqual(seen, sent) {
+				t.Fatalf("invite %+v, %v; want %+v, %v; backend saw %+v", got, err, test.want, test.err, seen)
 			}
 		})
 	}

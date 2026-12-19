@@ -47,12 +47,6 @@ func ValidSessionName(value string) bool {
 }
 
 func ValidAppNames(names []string) bool {
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		if seen[name] || !ValidAppName(name) {
-			return false
-		}
-		seen[name] = true
-	}
-	return true
+	return !slices.ContainsFunc(names, func(name string) bool { return !ValidAppName(name) }) &&
+		len(slices.Compact(slices.Sorted(slices.Values(names)))) == len(names)
 }

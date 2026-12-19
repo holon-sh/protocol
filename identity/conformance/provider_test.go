@@ -89,6 +89,12 @@ type record struct {
 	generation                                int
 }
 
+type registration struct {
+	owner      identity.PermissionSet
+	scopes     []string
+	generation int
+}
+
 type codeRecord struct {
 	record
 
@@ -114,37 +120,32 @@ type provider struct {
 	issuer  *httptest.Server
 	adapter *httptest.Server
 
-	mu          sync.Mutex
-	skew        time.Duration
-	next        int
-	generations map[string]int
-	owners      map[string]identity.PermissionSet
-	scopes      map[string][]string
-	tokens      map[string]record
-	refreshes   map[string]record
-	codes       map[string]codeRecord
-	devices     map[string]*deviceRecord
-	slowDowns   int
-	users       map[string]*scim.User
-	groups      []scim.Group
-	members     map[string]bool
-	invites     map[string]*fakeInvite
+	mu         sync.Mutex
+	skew       time.Duration
+	next       int
+	registered map[string]registration
+	tokens     map[string]record
+	refreshes  map[string]record
+	codes      map[string]codeRecord
+	devices    map[string]*deviceRecord
+	slowDowns  int
+	users      map[string]*scim.User
+	groups     []scim.Group
+	invites    map[string]*fakeInvite
 }
 
 func newProvider(t *testing.T, f faults) *provider {
 	t.Helper()
 	p := &provider{
-		faults:      f,
-		generations: map[string]int{testResource: 1},
-		owners:      map[string]identity.PermissionSet{},
-		scopes:      map[string][]string{testResource: testScopes},
-		tokens:      map[string]record{},
-		refreshes:   map[string]record{},
-		codes:       map[string]codeRecord{},
-		devices:     map[string]*deviceRecord{},
-		users:       map[string]*scim.User{},
-		members:     map[string]bool{},
-		invites:     map[string]*fakeInvite{},
+		faults:     f,
+		registered: map[string]registration{testResource: {scopes: testScopes, generation: 1}},
+		tokens:     map[string]record{},
+		refreshes:  map[string]record{},
+		codes:      map[string]codeRecord{},
+		devices:    map[string]*deviceRecord{},
+		users:      map[string]*scim.User{},
+		groups:     []scim.Group{{ID: testGroup, ExternalID: "Session/one", DisplayName: "Session one"}},
+		invites:    map[string]*fakeInvite{},
 	}
 	issuer := http.NewServeMux()
 	issuer.HandleFunc("GET /.well-known/openid-configuration", p.discovery)
@@ -152,16 +153,25 @@ func newProvider(t *testing.T, f faults) *provider {
 	issuer.HandleFunc("POST /device", p.deviceAuthorize)
 	issuer.HandleFunc("POST /revoke", p.revoke)
 	issuer.HandleFunc("GET /logout", p.logout)
-	p.issuer = httptest.NewTLSServer(issuer)
-	t.Cleanup(p.issuer.Close)
+	p.issuer = p.serve(t, issuer)
 	adapter := http.NewServeMux()
 	adapter.Handle("/scim/v2/", scim.Handler(p, testBearer))
 	adapter.Handle("/v1/invitations", invitation.Handler(p, testBearer))
 	adapter.Handle("/v1/resources/", identity.NewHandler(p, testBearer))
 	adapter.HandleFunc("POST /introspect", p.introspect)
-	p.adapter = httptest.NewTLSServer(adapter)
-	t.Cleanup(p.adapter.Close)
+	p.adapter = p.serve(t, adapter)
 	return p
+}
+
+func (p *provider) serve(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server
 }
 
 func (p *provider) config() Config {
@@ -233,15 +243,18 @@ func (p *provider) limit(audience, requested string) (string, bool) {
 			named = append(named, scope)
 		}
 	}
-	all := slices.Concat(slices.Collect(maps.Values(p.scopes))...)
+	var all []string
+	for _, held := range p.registered {
+		all = append(all, held.scopes...)
+	}
 	if slices.ContainsFunc(named, func(scope string) bool { return !slices.Contains(all, scope) }) && !p.faults.unknownScopeAccepted {
 		return "", false
 	}
 	if len(named) == 0 && !p.faults.scopeOnlyWhenNamed || p.faults.unnamedGranted {
-		granted = append(granted, p.scopes[audience]...)
+		granted = append(granted, p.registered[audience].scopes...)
 	}
 	for _, scope := range named {
-		if slices.Contains(p.scopes[audience], scope) || p.faults.unusedNamedGranted {
+		if slices.Contains(p.registered[audience].scopes, scope) || p.faults.unusedNamedGranted {
 			granted = append(granted, scope)
 		}
 	}
@@ -253,8 +266,6 @@ func (p *provider) limit(audience, requested string) (string, bool) {
 }
 
 func (p *provider) token(w http.ResponseWriter, r *http.Request) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	_ = r.ParseForm()
 	id, secret, _ := r.BasicAuth()
 	id, _ = url.QueryUnescape(id)
@@ -288,7 +299,7 @@ func (p *provider) resolve(resource string) string {
 		return ""
 	}
 	var nearest string
-	for audience := range p.generations {
+	for audience := range p.registered {
 		beneath := strings.HasPrefix(resource, audience) && (len(resource) == len(audience) || strings.HasSuffix(audience, "/") || resource[len(audience)] == '/' && !p.faults.rootNeedsSlash || p.faults.audiencePrefix)
 		if beneath && len(audience) > len(nearest) && (audience == resource || !p.faults.exactAudience) {
 			nearest = audience
@@ -298,25 +309,25 @@ func (p *provider) resolve(resource string) string {
 }
 
 func (p *provider) clientCredentials(w http.ResponseWriter, client, resource, requested string) {
-	registration := p.resolve(resource)
-	generation, registered := p.generations[registration]
+	nearest := p.resolve(resource)
+	held, registered := p.registered[nearest]
 	if !registered && !p.faults.mintUnregistered {
 		refuse(w, "invalid_target")
 		return
 	}
-	limited, audience := registration, resource
+	limited, audience := nearest, resource
 	if p.faults.scopeOfURL {
 		limited = resource
 	}
 	if p.faults.registrationAudience {
-		audience = registration
+		audience = nearest
 	}
 	scope, known := p.limit(limited, requested)
 	if !known {
 		refuse(w, "invalid_scope")
 		return
 	}
-	p.issue(w, record{client: client, subject: "service", audience: audience, scope: scope, generation: generation}, nil)
+	p.issue(w, record{client: client, subject: "service", audience: audience, scope: scope, generation: held.generation}, nil)
 }
 
 func (p *provider) redeemCode(w http.ResponseWriter, client, resource string, form url.Values) {
@@ -340,8 +351,8 @@ func (p *provider) refresh(w http.ResponseWriter, client, resource, value string
 		return
 	}
 	next, grant := previous, previous
-	if _, registered := p.generations[resource]; registered && previous.audience == "" {
-		next.audience, next.generation = resource, p.generations[resource]
+	if held, registered := p.registered[resource]; registered && previous.audience == "" {
+		next.audience, next.generation = resource, held.generation
 		next.scope, _ = p.limit(resource, previous.scope)
 		if p.faults.cliRefreshBound {
 			grant = next
@@ -360,8 +371,6 @@ func (p *provider) refresh(w http.ResponseWriter, client, resource, value string
 }
 
 func (p *provider) revoke(w http.ResponseWriter, r *http.Request) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	_ = r.ParseForm()
 	if r.PostForm.Get("client_id") != cliClient {
 		refuse(w, "invalid_client")
@@ -373,8 +382,6 @@ func (p *provider) revoke(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *provider) logout(w http.ResponseWriter, r *http.Request) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	query := r.URL.Query()
 	target := query.Get("post_logout_redirect_uri")
 	host, registered := signedOutPages[target]
@@ -393,8 +400,6 @@ func (p *provider) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *provider) deviceAuthorize(w http.ResponseWriter, r *http.Request) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	_ = r.ParseForm()
 	if r.PostForm.Get("client_id") != cliClient {
 		refuse(w, "invalid_client")
@@ -406,7 +411,7 @@ func (p *provider) deviceAuthorize(w http.ResponseWriter, r *http.Request) {
 	p.devices[code] = &deviceRecord{
 		record: record{
 			client: cliClient, audience: audience, scope: scope,
-			generation: p.generations[audience],
+			generation: p.registered[audience].generation,
 		},
 		userCode: userCode, interval: deviceInterval,
 	}
@@ -460,8 +465,6 @@ func (p *provider) approveDevice(userCode, subject string) error {
 }
 
 func (p *provider) introspect(w http.ResponseWriter, r *http.Request) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if !p.faults.openIntrospection && r.Header.Get("Authorization") != "Bearer "+testBearer {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="introspection"`)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -469,8 +472,8 @@ func (p *provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = r.ParseForm()
 	token, known := p.tokens[r.PostForm.Get("token")]
-	generation, registered := p.generations[p.resolve(token.audience)]
-	active := known && !p.inactive(token.subject) && (p.faults.activeAfterDelete || (registered && generation == token.generation))
+	held, registered := p.registered[p.resolve(token.audience)]
+	active := known && !p.inactive(token.subject) && (p.faults.activeAfterDelete || (registered && held.generation == token.generation))
 	if !known && p.faults.activeUnknownToken {
 		token, active = record{client: serviceClient, subject: "service", audience: testResource}, true
 	}
@@ -498,22 +501,17 @@ func (p *provider) introspect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *provider) Ensure(_ context.Context, spec identity.Spec) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	owner := identity.PermissionSet{Kind: spec.Kind, UID: spec.UID}
-	for audience, holder := range p.owners {
-		if holder == owner && !slices.Contains(spec.Audiences, audience) {
-			delete(p.owners, audience)
-			delete(p.generations, audience)
-			delete(p.scopes, audience)
-		}
-	}
+	maps.DeleteFunc(p.registered, func(audience string, held registration) bool {
+		return held.owner == owner && !slices.Contains(spec.Audiences, audience)
+	})
 	for _, audience := range spec.Audiences {
-		if _, ok := p.generations[audience]; !ok || p.faults.ensureRenewsKept {
+		held, ok := p.registered[audience]
+		if !ok || p.faults.ensureRenewsKept {
 			p.next++
-			p.generations[audience] = p.next
+			held.generation = p.next
 		}
-		p.owners[audience], p.scopes[audience] = owner, spec.Scopes
+		p.registered[audience] = registration{owner: owner, scopes: spec.Scopes, generation: held.generation}
 	}
 	return nil
 }
@@ -542,7 +540,7 @@ func (p *provider) signIn(_ context.Context, request SignInRequest) (*url.URL, e
 	p.codes[code] = codeRecord{
 		record: record{
 			client: query.Get("client_id"), subject: subject, audience: audience, scope: scope,
-			generation: p.generations[audience], session: p.id("session-"),
+			generation: p.registered[audience].generation, session: p.id("session-"),
 		},
 		redirectURI: query.Get("redirect_uri"), challenge: query.Get("code_challenge"),
 	}
@@ -624,9 +622,6 @@ func (p *provider) view(user *scim.User) scim.User {
 	if p.faults.noPendingSetup {
 		view.Holon = nil
 	}
-	if p.members[user.ID] {
-		view.Groups = []scim.Ref{{Value: testGroup}}
-	}
 	return view
 }
 
@@ -635,8 +630,6 @@ func (p *provider) Capabilities(context.Context) (scim.Capabilities, error) {
 }
 
 func (p *provider) FindUser(_ context.Context, userName string) (scim.User, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	for _, user := range p.users {
 		view := p.view(user)
 		if p.faults.filterIgnored || view.UserName == userName {
@@ -647,8 +640,6 @@ func (p *provider) FindUser(_ context.Context, userName string) (scim.User, erro
 }
 
 func (p *provider) ListUsers(_ context.Context, start, count int) (scim.Page[scim.User], error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	var matches []scim.User
 	for _, user := range p.users {
 		view := p.view(user)
@@ -666,8 +657,6 @@ func (p *provider) ListUsers(_ context.Context, start, count int) (scim.Page[sci
 }
 
 func (p *provider) GetUser(_ context.Context, id string) (scim.User, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	user, ok := p.users[id]
 	if !ok {
 		return scim.User{}, scim.ErrNotFound
@@ -676,8 +665,6 @@ func (p *provider) GetUser(_ context.Context, id string) (scim.User, error) {
 }
 
 func (p *provider) CreateUser(_ context.Context, user scim.User) (scim.User, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.byName(user.UserName) != nil && !p.faults.duplicateUserName {
 		return scim.User{}, scim.ErrConflict
 	}
@@ -693,8 +680,6 @@ func (p *provider) add(user scim.User) *scim.User {
 }
 
 func (p *provider) PatchUser(_ context.Context, id string, patch scim.Patch) (scim.User, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	user, ok := p.users[id]
 	if !ok {
 		return scim.User{}, scim.ErrNotFound
@@ -724,8 +709,6 @@ func (p *provider) PatchUser(_ context.Context, id string, patch scim.Patch) (sc
 }
 
 func (p *provider) DeleteUser(_ context.Context, id string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if _, ok := p.users[id]; !ok {
 		return scim.ErrNotFound
 	}
@@ -739,26 +722,19 @@ func (p *provider) DeleteUser(_ context.Context, id string) error {
 }
 
 func (p *provider) ListGroups(_ context.Context, start, count int) (scim.Page[scim.Group], error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	groups := []scim.Group{{ID: testGroup, ExternalID: "Session/one", DisplayName: "Session one"}}
-	if !p.faults.listDropsCreatedGroups {
-		groups = append(groups, p.groups...)
+	groups := p.groups
+	if p.faults.listDropsCreatedGroups {
+		groups = groups[:1]
 	}
 	from := min(start-1, len(groups))
 	return scim.Page[scim.Group]{TotalResults: len(groups), Resources: groups[from:min(from+count, len(groups))]}, nil
 }
 
 func (p *provider) CreateGroup(_ context.Context, set identity.PermissionSet) (scim.Group, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	externalID := set.Kind + "/" + set.UID
-	if !p.faults.duplicateGroup {
-		for _, existing := range p.groups {
-			if existing.ExternalID == externalID {
-				return scim.Group{}, scim.ErrConflict
-			}
-		}
+	taken := slices.ContainsFunc(p.groups, func(group scim.Group) bool { return group.ExternalID == externalID })
+	if taken && !p.faults.duplicateGroup {
+		return scim.Group{}, scim.ErrConflict
 	}
 	created := scim.Group{ID: p.id("set-"), ExternalID: externalID, DisplayName: set.Kind + " " + set.UID}
 	p.groups = append(p.groups, created)
@@ -766,8 +742,6 @@ func (p *provider) CreateGroup(_ context.Context, set identity.PermissionSet) (s
 }
 
 func (p *provider) PatchGroup(_ context.Context, id string, patch scim.Patch) (scim.Group, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if id != testGroup {
 		return scim.Group{}, scim.ErrNotFound
 	}
@@ -778,11 +752,13 @@ func (p *provider) PatchGroup(_ context.Context, id string, patch scim.Patch) (s
 			var refs []scim.Ref
 			_ = json.Unmarshal(operation.Value, &refs)
 			for _, ref := range refs {
-				p.members[ref.Value] = true
+				p.users[ref.Value].Groups = []scim.Ref{{Value: testGroup}}
 			}
 		case operation.Op == "remove" && strings.HasPrefix(operation.Path, `members[value eq "`):
 			member := strings.TrimSuffix(strings.TrimPrefix(operation.Path, `members[value eq "`), `"]`)
-			delete(p.members, member)
+			if user, ok := p.users[member]; ok {
+				user.Groups = nil
+			}
 		default:
 			return scim.Group{}, scim.ErrInvalid
 		}
@@ -791,15 +767,13 @@ func (p *provider) PatchGroup(_ context.Context, id string, patch scim.Patch) (s
 }
 
 func (p *provider) Invite(_ context.Context, request invitation.Invitation) (invitation.Result, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	user := p.byName(request.Email)
 	if user == nil || p.faults.inviteNewUserEachTime {
 		user = p.add(scim.User{UserName: request.Email, Active: true})
 		user.Holon.PendingSetup = true
 	}
 	if !p.faults.inviteDropsGroups && slices.Contains(request.Groups, testGroup) {
-		p.members[user.ID] = true
+		user.Groups = []scim.Ref{{Value: testGroup}}
 	}
 	if p.faults.noMail {
 		return invitation.Result{UserID: user.ID}, nil

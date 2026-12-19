@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,10 +21,12 @@ const (
 	patchSchema = `"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"]`
 )
 
-func do(t *testing.T, handler http.Handler, method, target, credential, body string) *httptest.ResponseRecorder {
+var unreachable = &fakeBackend{err: errors.New("backend reached")}
+
+func do(t *testing.T, handler http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequestWithContext(t.Context(), method, "https://adapter.example"+target, strings.NewReader(body))
-	request.Header.Set("Authorization", credential)
+	request.Header.Set("Authorization", "Bearer "+bearer)
 	if body != "" {
 		request.Header.Set("Content-Type", "application/scim+json; charset=utf-8")
 	}
@@ -32,35 +35,33 @@ func do(t *testing.T, handler http.Handler, method, target, credential, body str
 	return response
 }
 
-func checkError(t *testing.T, response *httptest.ResponseRecorder, want, scimType string) {
+func decode(t *testing.T, response *httptest.ResponseRecorder, code int) map[string]any {
 	t.Helper()
-	if got := response.Header().Get("Content-Type"); got != "application/scim+json" {
-		t.Errorf("content type %q", got)
+	if got := response.Header().Get("Content-Type"); response.Code != code || got != "application/scim+json" {
+		t.Fatalf("status %d, content type %q: %s", response.Code, got, response.Body)
 	}
 	var body map[string]any
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("%s: %v", response.Body, err)
 	}
-	if !reflect.DeepEqual(body["schemas"], []any{"urn:ietf:params:scim:api:messages:2.0:Error"}) {
-		t.Errorf("schemas %v", body["schemas"])
-	}
-	if body["status"] != want {
-		t.Errorf("status %v, want %s", body["status"], want)
-	}
-	if got, _ := body["scimType"].(string); got != scimType {
-		t.Errorf("scimType %q, want %q", got, scimType)
+	return body
+}
+
+func checkError(t *testing.T, response *httptest.ResponseRecorder, code int, scimType string) {
+	t.Helper()
+	body := decode(t, response, code)
+	if got, _ := body["scimType"].(string); got != scimType || body["status"] != strconv.Itoa(code) ||
+		!reflect.DeepEqual(body["schemas"], []any{"urn:ietf:params:scim:api:messages:2.0:Error"}) {
+		t.Errorf("error %v, want status %d and scimType %q", body, code, scimType)
 	}
 }
 
 func TestUnauthorizedRequestGetsTheErrorEnvelope(t *testing.T) {
-	response := do(t, Handler(failingBackend{errors.New("backend reached")}, bearer), "GET", "/scim/v2/Users", "Bearer other", "")
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status %d", response.Code)
-	}
+	response := do(t, Handler(unreachable, "other"), "GET", "/scim/v2/Users", "")
 	if got := response.Header().Get("WWW-Authenticate"); got != `Bearer realm="scim"` {
 		t.Errorf("challenge %q", got)
 	}
-	checkError(t, response, "401", "")
+	checkError(t, response, 401, "")
 }
 
 func TestErrorEnvelope(t *testing.T) {
@@ -68,23 +69,19 @@ func TestErrorEnvelope(t *testing.T) {
 		name     string
 		err      error
 		code     int
-		status   string
 		scimType string
 	}{
-		{"invalid", ErrInvalid, 400, "400", "invalidValue"},
-		{"not found", ErrNotFound, 404, "404", ""},
-		{"conflict", ErrConflict, 409, "409", "uniqueness"},
-		{"unavailable", errors.New("private provider failure"), 503, "503", ""},
+		{"invalid", ErrInvalid, 400, "invalidValue"},
+		{"not found", ErrNotFound, 404, ""},
+		{"conflict", ErrConflict, 409, "uniqueness"},
+		{"unavailable", errors.New("private provider failure"), 503, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			response := do(t, Handler(failingBackend{test.err}, bearer), "GET", "/scim/v2/Users/u1", "Bearer "+bearer, "")
-			if response.Code != test.code {
-				t.Fatalf("status %d: %s", response.Code, response.Body)
-			}
+			response := do(t, Handler(&fakeBackend{err: test.err}, bearer), "GET", "/scim/v2/Users/u1", "")
 			if strings.Contains(response.Body.String(), "private") {
 				t.Errorf("backend error leaked: %s", response.Body)
 			}
-			checkError(t, response, test.status, test.scimType)
+			checkError(t, response, test.code, test.scimType)
 		})
 	}
 }
@@ -100,9 +97,8 @@ func TestFilters(t *testing.T) {
 		{name: "past the only result", expression: `userName eq "a"`, paging: "&startIndex=2", total: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			backend := newFakeBackend()
-			backend.users["u1"] = User{ID: "u1", UserName: "a"}
-			response := do(t, Handler(backend, bearer), "GET", "/scim/v2/Users?filter="+url.QueryEscape(test.expression)+test.paging, "Bearer "+bearer, "")
+			backend := &fakeBackend{user: User{ID: "u1", UserName: "a"}}
+			response := do(t, Handler(backend, bearer), "GET", "/scim/v2/Users?filter="+url.QueryEscape(test.expression)+test.paging, "")
 			var page Page[User]
 			if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK {
 				t.Fatalf("status %d: %s", response.Code, response.Body)
@@ -127,8 +123,7 @@ func TestFilters(t *testing.T) {
 		{"a user attribute on groups", groups, `userName eq "a"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			response := do(t, Handler(failingBackend{errors.New("backend reached")}, bearer), "GET", test.target+"?filter="+url.QueryEscape(test.expression), "Bearer "+bearer, "")
-			checkError(t, response, "400", "invalidFilter")
+			checkError(t, do(t, Handler(unreachable, bearer), "GET", test.target+"?filter="+url.QueryEscape(test.expression), ""), 400, "invalidFilter")
 		})
 	}
 }
@@ -150,43 +145,29 @@ func TestPaginationBounds(t *testing.T) {
 		{name: "text count", query: "?count=one", rejected: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			backend := newFakeBackend()
-			response := do(t, Handler(backend, bearer), "GET", "/scim/v2/Users"+test.query, "Bearer "+bearer, "")
+			backend := &fakeBackend{}
+			response := do(t, Handler(backend, bearer), "GET", "/scim/v2/Users"+test.query, "")
 			if test.rejected {
-				if response.Code != http.StatusBadRequest {
-					t.Fatalf("status %d", response.Code)
-				}
-				checkError(t, response, "400", "invalidValue")
+				checkError(t, response, 400, "invalidValue")
 				return
 			}
-			if response.Code != http.StatusOK || backend.start != test.start || backend.count != test.count {
-				t.Fatalf("status %d, start %d, count %d", response.Code, backend.start, backend.count)
+			if decode(t, response, 200); backend.start != test.start || backend.count != test.count {
+				t.Fatalf("start %d, count %d", backend.start, backend.count)
 			}
 		})
 	}
 }
 
 func TestListResponseEnvelope(t *testing.T) {
-	backend := newFakeBackend()
-	response := do(t, Handler(backend, bearer), "GET", "/scim/v2/Users?startIndex=4", "Bearer "+bearer, "")
-	if got := response.Header().Get("Content-Type"); got != "application/scim+json" {
-		t.Errorf("content type %q", got)
-	}
-	var body map[string]any
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	handler := Handler(&fakeBackend{}, bearer)
 	want := map[string]any{
 		"schemas":      []any{"urn:ietf:params:scim:api:messages:2.0:ListResponse"},
 		"totalResults": float64(0), "startIndex": float64(4), "itemsPerPage": float64(0), "Resources": []any{},
 	}
-	if !reflect.DeepEqual(body, want) {
+	if body := decode(t, do(t, handler, "GET", "/scim/v2/Users?startIndex=4", ""), 200); !reflect.DeepEqual(body, want) {
 		t.Fatalf("empty list %v", body)
 	}
-	response = do(t, Handler(backend, bearer), "GET", "/scim/v2/Groups?count=1", "Bearer "+bearer, "")
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	body := decode(t, do(t, handler, "GET", "/scim/v2/Groups?count=1", ""), 200)
 	resources := body["Resources"].([]any)
 	group := resources[0].(map[string]any)
 	if body["totalResults"] != float64(2) || body["itemsPerPage"] != float64(1) || len(resources) != 1 ||
@@ -199,79 +180,56 @@ func TestListResponseEnvelope(t *testing.T) {
 
 func TestCreateUser(t *testing.T) {
 	t.Run("password is written and never returned", func(t *testing.T) {
-		backend := newFakeBackend()
-		response := do(t, Handler(backend, bearer), "POST", "/scim/v2/Users", "Bearer "+bearer,
+		backend := &fakeBackend{}
+		response := do(t, Handler(backend, bearer), "POST", "/scim/v2/Users",
 			`{`+userSchema+`,"userName":"a@example.test","active":true,"password":"temporary"}`)
-		if response.Code != http.StatusCreated {
-			t.Fatalf("status %d: %s", response.Code, response.Body)
-		}
 		if got := response.Header().Get("Location"); got != "/scim/v2/Users/u1" {
 			t.Errorf("location %q", got)
 		}
-		if strings.Contains(response.Body.String(), "temporary") || strings.Contains(response.Body.String(), `"password"`) {
-			t.Errorf("password returned: %s", response.Body)
+		if backend.created.Password != "temporary" {
+			t.Errorf("backend password %q", backend.created.Password)
 		}
-		if backend.users["u1"].Password != "temporary" {
-			t.Errorf("backend password %q", backend.users["u1"].Password)
+		want := map[string]any{
+			"schemas": []any{"urn:ietf:params:scim:schemas:core:2.0:User", "urn:holon:params:scim:schemas:extension:user:1.0"},
+			"id":      "u1", "userName": "a@example.test", "active": true, "meta": map[string]any{"resourceType": "User"},
+			"urn:holon:params:scim:schemas:extension:user:1.0": map[string]any{"pendingSetup": true},
 		}
-		var body map[string]any
-		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-		wantSchemas := []any{"urn:ietf:params:scim:schemas:core:2.0:User", "urn:holon:params:scim:schemas:extension:user:1.0"}
-		if !reflect.DeepEqual(body["schemas"], wantSchemas) || body["id"] != "u1" ||
-			!reflect.DeepEqual(body["urn:holon:params:scim:schemas:extension:user:1.0"], map[string]any{"pendingSetup": true}) ||
-			!reflect.DeepEqual(body["meta"], map[string]any{"resourceType": "User"}) {
+		if body := decode(t, response, 201); !reflect.DeepEqual(body, want) {
 			t.Errorf("created %v", body)
 		}
 	})
 	t.Run("read-only attributes are ignored", func(t *testing.T) {
-		backend := newFakeBackend()
-		response := do(t, Handler(backend, bearer), "POST", "/scim/v2/Users", "Bearer "+bearer, `{`+userSchema+`,"id":"chosen","userName":"a",`+
-			`"groups":[{"value":"g1"}],"urn:holon:params:scim:schemas:extension:user:1.0":{"pendingSetup":false},"meta":{"resourceType":"Forged"}}`)
-		if response.Code != http.StatusCreated {
-			t.Fatalf("status %d: %s", response.Code, response.Body)
-		}
-		seen := backend.created
-		if seen.ID != "" || seen.Groups != nil || seen.Holon != nil || seen.Meta != (Meta{}) {
-			t.Fatalf("backend saw %+v", seen)
+		backend := &fakeBackend{}
+		decode(t, do(t, Handler(backend, bearer), "POST", "/scim/v2/Users", `{`+userSchema+`,"id":"chosen","userName":"a",`+
+			`"groups":[{"value":"g1"}],"urn:holon:params:scim:schemas:extension:user:1.0":{"pendingSetup":false},"meta":{"resourceType":"Forged"}}`), 201)
+		if want := (User{UserName: "a"}); !reflect.DeepEqual(backend.created, want) {
+			t.Fatalf("backend saw %+v", backend.created)
 		}
 	})
 	t.Run("media type", func(t *testing.T) {
-		request := httptest.NewRequestWithContext(t.Context(), "POST", "https://adapter.example/scim/v2/Users", strings.NewReader(`{`+userSchema+`,"userName":"a"}`))
-		request.Header.Set("Authorization", "Bearer "+bearer)
-		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		Handler(newFakeBackend(), bearer).ServeHTTP(response, request)
-		if response.Code != http.StatusUnsupportedMediaType {
-			t.Fatalf("status %d", response.Code)
-		}
-		checkError(t, response, "415", "")
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("Content-Type", "application/json")
+			Handler(unreachable, bearer).ServeHTTP(w, r)
+		})
+		checkError(t, do(t, handler, "POST", "/scim/v2/Users", `{`+userSchema+`,"userName":"a"}`), 415, "")
 	})
 }
 
 func TestCreateGroup(t *testing.T) {
-	backend := newFakeBackend()
-	response := do(t, Handler(backend, bearer), "POST", "/scim/v2/Groups", "Bearer "+bearer, `{`+groupSchema+`,"id":"chosen","externalId":"production/orders:read/install",`+
+	backend := &fakeBackend{}
+	response := do(t, Handler(backend, bearer), "POST", "/scim/v2/Groups", `{`+groupSchema+`,"id":"chosen","externalId":"production/orders:read/install",`+
 		`"displayName":"Forged","members":[{"value":"u1"}],"meta":{"resourceType":"Forged"}}`)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("status %d: %s", response.Code, response.Body)
-	}
 	if got := response.Header().Get("Location"); got != "/scim/v2/Groups/g3" {
 		t.Errorf("location %q", got)
 	}
 	if seen := backend.createdSet; seen != (identity.PermissionSet{Kind: "production/orders:read", UID: "install"}) {
 		t.Fatalf("backend saw %+v", seen)
 	}
-	var body map[string]any
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
 	want := map[string]any{
 		"schemas": []any{"urn:ietf:params:scim:schemas:core:2.0:Group"}, "id": "g3", "externalId": "production/orders:read/install",
 		"displayName": "derived", "meta": map[string]any{"resourceType": "Group"},
 	}
-	if !reflect.DeepEqual(body, want) {
+	if body := decode(t, response, 201); !reflect.DeepEqual(body, want) {
 		t.Errorf("created %v", body)
 	}
 }
@@ -311,26 +269,13 @@ func TestRequestsAreValidatedBeforeTheBackend(t *testing.T) {
 		{"replace without a value", "PATCH", "/scim/v2/Users/u1", `{` + patchSchema + `,"Operations":[{"op":"replace","path":"active"}]}`, "invalidValue"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			response := do(t, Handler(failingBackend{errors.New("backend reached")}, bearer), test.method, test.target, "Bearer "+bearer, test.body)
-			if response.Code != http.StatusBadRequest {
-				t.Fatalf("status %d", response.Code)
-			}
-			checkError(t, response, "400", test.scimType)
+			checkError(t, do(t, Handler(unreachable, bearer), test.method, test.target, test.body), 400, test.scimType)
 		})
 	}
 }
 
 func TestServiceProviderConfigDocument(t *testing.T) {
-	backend := newFakeBackend()
-	backend.capabilities = Capabilities{Invitations: true, Provider: "holon-cloud"}
-	response := do(t, Handler(backend, bearer), "GET", "/scim/v2/ServiceProviderConfig", "Bearer "+bearer, "")
-	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/scim+json" {
-		t.Fatalf("status %d, content type %q", response.Code, response.Header().Get("Content-Type"))
-	}
-	var body map[string]any
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	backend := &fakeBackend{capabilities: Capabilities{Invitations: true, Provider: "holon-cloud"}}
 	unsupported := map[string]any{"supported": false}
 	want := map[string]any{
 		"schemas": []any{
@@ -341,18 +286,13 @@ func TestServiceProviderConfigDocument(t *testing.T) {
 		"filter": map[string]any{"supported": true, "maxResults": float64(200)},
 		"urn:holon:params:scim:schemas:extension:capabilities:1.0": map[string]any{"invitations": true, "provider": "holon-cloud"},
 	}
-	if !reflect.DeepEqual(body, want) {
+	if body := decode(t, do(t, Handler(backend, bearer), "GET", "/scim/v2/ServiceProviderConfig", ""), 200); !reflect.DeepEqual(body, want) {
 		t.Fatalf("document %v", body)
 	}
 }
 
 func TestUnservedOperationsAre501(t *testing.T) {
-	handler := Handler(failingBackend{errors.New("backend reached")}, bearer)
 	for _, target := range []string{"/scim/v2/Schemas", "/scim/v2/Groups/g1"} {
-		response := do(t, handler, "GET", target, "Bearer "+bearer, "")
-		if response.Code != http.StatusNotImplemented {
-			t.Fatalf("%s: status %d", target, response.Code)
-		}
-		checkError(t, response, "501", "")
+		checkError(t, do(t, Handler(unreachable, bearer), "GET", target, ""), 501, "")
 	}
 }
