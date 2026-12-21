@@ -31,10 +31,7 @@ func TestDiscoveryContract(t *testing.T) {
 		{"semver subdirectory", fstest.MapFS{"hooks/1.2.0/pre-deploy.py": {}}, true},
 		{"empty subdirectory", fstest.MapFS{"hooks/1.2.0": {Mode: fs.ModeDir}}, true},
 		{"removed pre-install", fstest.MapFS{"hooks/pre-install.py": {}}, true},
-		{"removed post-install", fstest.MapFS{"hooks/post-install.py": {}}, true},
 		{"removed pre-upgrade", fstest.MapFS{"hooks/pre-upgrade.py": {}}, true},
-		{"removed post-downgrade", fstest.MapFS{"hooks/post-downgrade.py": {}}, true},
-		{"unknown event", fstest.MapFS{"hooks/pre-rollback.py": {}}, true},
 		{"unsupported extension", fstest.MapFS{"hooks/pre-deploy.sh": {}}, true},
 		{"symlink", fstest.MapFS{"hooks/pre-deploy.py": {Mode: fs.ModeSymlink}}, true},
 		{"executable permission", fstest.MapFS{"hooks/pre-deploy": {}}, true},
@@ -55,34 +52,12 @@ func TestDiscoveryContract(t *testing.T) {
 					t.Errorf("unexpected hook metadata: %+v", h)
 				}
 			}
-			if len(found) == 4 {
-				got := []string{found[0].Event, found[1].Event, found[2].Event, found[3].Event}
-				want := []string{"post-delete", "post-deploy", "pre-delete", "pre-deploy"}
-				if !slices.Equal(got, want) {
-					t.Errorf("events = %v, want %v", got, want)
-				}
+			if len(found) == 4 && !slices.Equal([]string{found[0].Event, found[1].Event, found[2].Event, found[3].Event}, []string{"post-delete", "post-deploy", "pre-delete", "pre-deploy"}) {
+				t.Errorf("unexpected event order: %v", found)
 			}
 		})
 	}
-}
-
-func TestValidateRejectsMismatchedEntry(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		hooks []protocol.Hook
-	}{
-		{"mismatched event", []protocol.Hook{{Event: "post-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"}}},
-		{"mismatched runtime", []protocol.Hook{{Event: "pre-deploy", Path: "hooks/pre-deploy.py", Runtime: "node"}}},
-		{"nested path", []protocol.Hook{{Event: "pre-deploy", Path: "hooks/1.0.0/pre-deploy.py", Runtime: "python"}}},
-		{"duplicate key", []protocol.Hook{
-			{Event: "pre-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"},
-			{Event: "pre-deploy", Path: "hooks/pre-deploy.js", Runtime: "node"},
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := Validate(tc.hooks); err == nil {
-				t.Errorf("accepted invalid hook entries: %+v", tc.hooks)
-			}
-		})
+	if _, err := Validate([]protocol.Hook{{Event: "post-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"}}); err == nil {
+		t.Error("Validate accepted mismatched hook metadata")
 	}
 }

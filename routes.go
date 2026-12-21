@@ -43,10 +43,7 @@ func ValidateAppMounts(apps []App) error {
 	for _, app := range apps {
 		if app.Remote != nil || app.BindingProvider {
 			if app.Mount != "" || app.WellKnown != nil {
-				if app.BindingProvider {
-					return fmt.Errorf("app %s browser routing is not allowed on a binding provider", app.Name)
-				}
-				return fmt.Errorf("app %s browser routing requires a local app", app.Name)
+				return fmt.Errorf("app %s browser routing requires a local, non-provider app", app.Name)
 			}
 			continue
 		}

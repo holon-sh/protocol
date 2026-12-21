@@ -23,7 +23,7 @@ type Binding struct {
 
 func (b Binding) Normalize() (Binding, error) {
 	for name, value := range b.Env {
-		if !ValidEnvName(name) {
+		if !ValidEnvName(name) || name == "HOST" || name == "PORT" {
 			return Binding{}, fmt.Errorf("invalid binding environment variable %q", name)
 		}
 		if !ValidInputValue(value) {
