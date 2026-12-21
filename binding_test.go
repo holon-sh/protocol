@@ -66,11 +66,11 @@ func TestWritableAppsBindings(t *testing.T) {
 	if len(protocol.ChangedApps(before, reordered)) != 0 || !slices.Equal(protocol.ChangedApps(before, added), []string{"app"}) {
 		t.Fatal("ChangedApps did not normalize binding order or detect binding change")
 	}
-	if !slices.Equal(protocol.ChangedApps([]protocol.App{{Name: "store"}}, []protocol.App{{Name: "store", BuildRuntime: protocol.BuildRuntime{BindingProvider: true}}}), []string{"store"}) {
-		t.Fatal("ChangedApps did not detect BindingProvider change")
+	if !slices.Equal(protocol.ChangedApps([]protocol.App{{Name: "store"}}, []protocol.App{{Name: "store", BuildRuntime: protocol.BuildRuntime{Binding: true}}}), []string{"store"}) {
+		t.Fatal("ChangedApps did not detect Binding change")
 	}
 	var decoded protocol.App
-	if err := json.Unmarshal([]byte(`{"name":"app","bindings":["store"],"bindingProvider":true}`), &decoded); err != nil || !decoded.BindingProvider || !slices.Equal(decoded.Bindings, []string{"store"}) {
+	if err := json.Unmarshal([]byte(`{"name":"app","bindings":["store"],"binding":true}`), &decoded); err != nil || !decoded.Binding || !slices.Equal(decoded.Bindings, []string{"store"}) {
 		t.Fatalf("App.UnmarshalJSON = %+v, err=%v", decoded, err)
 	}
 }

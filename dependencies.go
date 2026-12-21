@@ -9,8 +9,8 @@ func Dependencies(apps []App) []string {
 		byName[app.Name] = app
 	}
 	for _, app := range apps {
-		if app.BindingProvider && (app.Remote != nil || app.Mount != "") {
-			problems = append(problems, "binding provider "+app.Name+" cannot be a remote app or declare a browser mount")
+		if app.Binding && (app.Remote != nil || app.Mount != "") {
+			problems = append(problems, "binding "+app.Name+" cannot be a remote app or declare a browser mount")
 		}
 		for _, target := range app.Requires {
 			if !ValidAppName(target) || target == app.Name {
@@ -19,8 +19,8 @@ func Dependencies(apps []App) []string {
 			dep, ok := byName[target]
 			if !ok {
 				problems = append(problems, "dependency "+app.Name+"."+target+" has no runtime")
-			} else if dep.BindingProvider {
-				problems = append(problems, "dependency "+app.Name+"."+target+" is a binding provider; use bindings")
+			} else if dep.Binding {
+				problems = append(problems, "dependency "+app.Name+"."+target+" is a binding; use bindings")
 			}
 		}
 		if len(app.Bindings) > 64 || !ValidAppNames(app.Bindings) || slices.Contains(app.Bindings, app.Name) {
@@ -30,8 +30,8 @@ func Dependencies(apps []App) []string {
 			dep, ok := byName[target]
 			if !ok {
 				problems = append(problems, "binding "+app.Name+"."+target+" has no runtime")
-			} else if !dep.BindingProvider {
-				problems = append(problems, "binding "+app.Name+"."+target+" is not a binding provider")
+			} else if !dep.Binding {
+				problems = append(problems, "binding "+app.Name+"."+target+" is not a binding")
 			}
 		}
 		for _, actor := range app.MayAct {

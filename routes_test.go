@@ -22,9 +22,9 @@ func TestValidateAppMountsWellKnown(t *testing.T) {
 		{"app at its default mount", protocol.App{Name: "gateway", WellKnown: []string{"api-catalog"}}, false},
 		{"app at another mount", protocol.App{Name: "gateway", Mount: "/docs", WellKnown: []string{"api-catalog"}}, false},
 		{"remote app", protocol.App{Name: "gateway", Remote: &protocol.Remote{URL: "https://api.example.com"}, WellKnown: []string{"api-catalog"}}, false},
-		{"binding provider without mount", protocol.App{Name: "store", BuildRuntime: protocol.BuildRuntime{BindingProvider: true}}, true},
-		{"binding provider with mount", protocol.App{Name: "store", Mount: "/store", BuildRuntime: protocol.BuildRuntime{BindingProvider: true}}, false},
-		{"binding provider with well-known", protocol.App{Name: "store", BuildRuntime: protocol.BuildRuntime{BindingProvider: true}, WellKnown: []string{"api-catalog"}}, false},
+		{"binding without mount", protocol.App{Name: "store", BuildRuntime: protocol.BuildRuntime{Binding: true}}, true},
+		{"binding with mount", protocol.App{Name: "store", Mount: "/store", BuildRuntime: protocol.BuildRuntime{Binding: true}}, false},
+		{"binding with well-known", protocol.App{Name: "store", BuildRuntime: protocol.BuildRuntime{Binding: true}, WellKnown: []string{"api-catalog"}}, false},
 		{"the installation's description", protocol.App{Name: "gateway", Mount: "/", WellKnown: []string{"holon"}}, false},
 		{"a nested path", protocol.App{Name: "gateway", Mount: "/", WellKnown: []string{"oauth-protected-resource/mcp"}}, false},
 		{"a dot segment", protocol.App{Name: "gateway", Mount: "/", WellKnown: []string{".."}}, false},
@@ -40,10 +40,10 @@ func TestValidateAppMountsWellKnown(t *testing.T) {
 		})
 	}
 	if err := protocol.ValidateAppMounts([]protocol.App{
-		{Name: "store", BuildRuntime: protocol.BuildRuntime{BindingProvider: true}},
+		{Name: "store", BuildRuntime: protocol.BuildRuntime{Binding: true}},
 		{Name: "admin", Mount: "/store"},
 	}); err != nil {
-		t.Errorf("binding provider claimed a browser mount: %v", err)
+		t.Errorf("binding claimed a browser mount: %v", err)
 	}
 }
 
@@ -60,7 +60,7 @@ func TestServesWellKnown(t *testing.T) {
 		{"another URI", gateway, "/.well-known/oauth-authorization-server", false},
 		{"the name outside /.well-known", gateway, "/oauth-protected-resource", false},
 		{"an app not at /", protocol.App{Name: "gateway", WellKnown: gateway.WellKnown}, "/.well-known/oauth-protected-resource", false},
-		{"a binding provider", protocol.App{Name: "gateway", Mount: "/", BuildRuntime: protocol.BuildRuntime{BindingProvider: true}, WellKnown: gateway.WellKnown}, "/.well-known/oauth-protected-resource", false},
+		{"a binding", protocol.App{Name: "gateway", Mount: "/", BuildRuntime: protocol.BuildRuntime{Binding: true}, WellKnown: gateway.WellKnown}, "/.well-known/oauth-protected-resource", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := protocol.ServesWellKnown(test.app, test.path); got != test.serve {

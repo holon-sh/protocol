@@ -21,12 +21,12 @@ func TestBuildRecordBindings(t *testing.T) {
 		valid  bool
 	}{
 		{"consumer with bindings", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"store"}}), true},
-		{"container binding provider", rec(protocol.BuildRuntime{Port: 8080, BindingProvider: true}), true},
+		{"container binding", rec(protocol.BuildRuntime{Port: 8080, Binding: true}), true},
 		{"invalid binding name", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"BAD"}}), false},
 		{"duplicate binding", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"store", "store"}}), false},
 		{"self binding", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"app"}}), false},
 		{"more than 64 bindings", rec(protocol.BuildRuntime{Port: 8080, Bindings: sixtyFive}), false},
-		{"remote binding provider", rec(protocol.BuildRuntime{BindingProvider: true, Remote: &protocol.Remote{URL: "https://api.example.com"}}), false},
+		{"remote binding", rec(protocol.BuildRuntime{Binding: true, Remote: &protocol.Remote{URL: "https://api.example.com"}}), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.record.Validate(); (err == nil) != tc.valid {
