@@ -41,8 +41,11 @@ func AppBrowserMount(app App) string {
 func ValidateAppMounts(apps []App) error {
 	seen := map[string]bool{}
 	for _, app := range apps {
-		if app.Remote != nil {
+		if app.Remote != nil || app.BindingProvider {
 			if app.Mount != "" || app.WellKnown != nil {
+				if app.BindingProvider {
+					return fmt.Errorf("app %s browser routing is not allowed on a binding provider", app.Name)
+				}
 				return fmt.Errorf("app %s browser routing requires a local app", app.Name)
 			}
 			continue
@@ -67,7 +70,7 @@ func ValidateAppMounts(apps []App) error {
 // mounted at /.
 func ServesWellKnown(app App, path string) bool {
 	name, found := strings.CutPrefix(path, WellKnownPrefix)
-	return found && app.Remote == nil && AppBrowserMount(app) == "/" && slices.Contains(app.WellKnown, name)
+	return found && app.Remote == nil && !app.BindingProvider && AppBrowserMount(app) == "/" && slices.Contains(app.WellKnown, name)
 }
 
 func validateWellKnown(app App, mount string) error {

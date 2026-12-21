@@ -9,12 +9,38 @@ func Dependencies(apps []App) []string {
 		byName[app.Name] = app
 	}
 	for _, app := range apps {
+		if app.BindingProvider && app.Remote != nil {
+			problems = append(problems, "binding provider "+app.Name+" cannot be a remote app")
+		}
+		if app.BindingProvider && app.Mount != "" {
+			problems = append(problems, "binding provider "+app.Name+" cannot declare a browser mount")
+		}
 		for _, target := range app.Requires {
 			if !ValidAppName(target) || target == app.Name {
 				problems = append(problems, "invalid dependency or self-reference: "+app.Name)
 			}
-			if _, ok := byName[target]; !ok {
+			dep, ok := byName[target]
+			if !ok {
 				problems = append(problems, "dependency "+app.Name+"."+target+" has no runtime")
+			} else if dep.BindingProvider {
+				problems = append(problems, "dependency "+app.Name+"."+target+" is a binding provider; use bindings")
+			}
+		}
+		if len(app.Bindings) > 64 {
+			problems = append(problems, "app "+app.Name+" declares more than 64 bindings")
+		}
+		for i, target := range app.Bindings {
+			if !ValidAppName(target) || target == app.Name {
+				problems = append(problems, "invalid binding or self-reference: "+app.Name)
+			}
+			if slices.Contains(app.Bindings[:i], target) {
+				problems = append(problems, "duplicate binding "+app.Name+"."+target)
+			}
+			dep, ok := byName[target]
+			if !ok {
+				problems = append(problems, "binding "+app.Name+"."+target+" has no runtime")
+			} else if !dep.BindingProvider {
+				problems = append(problems, "binding "+app.Name+"."+target+" is not a binding provider")
 			}
 		}
 		for _, actor := range app.MayAct {
@@ -35,6 +61,9 @@ func Dependencies(apps []App) []string {
 		}
 		visiting[name] = true
 		for _, target := range byName[name].Requires {
+			visit(target)
+		}
+		for _, target := range byName[name].Bindings {
 			visit(target)
 		}
 		visiting[name] = false
