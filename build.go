@@ -3,6 +3,7 @@ package protocol
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 type BuildRecord struct {
@@ -21,6 +22,9 @@ func (r BuildRecord) Validate() error {
 	if r.SchemaVersion != 1 || !ValidAppName(r.AppName) || len(r.Runtime.Env) > 64 || remote == nil && !ValidPort(int(r.Runtime.Port)) {
 		return errors.New("unsupported or invalid app build metadata")
 	}
+	if len(r.Runtime.Bindings) > 64 || !ValidAppNames(r.Runtime.Bindings) || slices.Contains(r.Runtime.Bindings, r.AppName) {
+		return errors.New("app build bindings must contain at most 64 unique, valid app names without self-reference")
+	}
 	for name, input := range r.Runtime.Env {
 		if !ValidEnvName(name) {
 			return fmt.Errorf("invalid input %q", name)
@@ -35,8 +39,8 @@ func (r BuildRecord) Validate() error {
 	if remote == nil {
 		return nil
 	}
-	if r.Runtime.Port != 0 || r.Runtime.Args != nil || r.Runtime.EnvTemplates != nil {
-		return errors.New("a remote app build has no port, args or environment templates")
+	if r.Runtime.Binding || r.Runtime.Port != 0 || r.Runtime.Args != nil || r.Runtime.EnvTemplates != nil {
+		return errors.New("a remote app build cannot be a binding or declare port, args or environment templates")
 	}
 	return remote.Validate(r.Runtime.Env)
 }

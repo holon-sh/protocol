@@ -54,6 +54,14 @@ type BuildRuntime struct {
 	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	// +optional
 	MayAct []string `json:"mayAct,omitempty"`
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=49
+	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+	// +optional
+	Bindings []string `json:"bindings,omitempty"`
+	// +optional
+	Binding bool `json:"binding,omitempty"`
 	// Reach is how far the calls this app makes for a person go: empty, the apps it requires; ReachPerson, any app the
 	// person can use.
 	// +optional
@@ -73,6 +81,7 @@ type BuildRuntime struct {
 
 // +kubebuilder:validation:XValidation:rule="[has(self.image), has(self.remote), has(self.source)].exists_one(x, x) && has(self.port) == has(self.image)",message="an app has exactly one of image, remote and source, and a port only with an image"
 // +kubebuilder:validation:XValidation:rule="!has(self.remote) || self.remote.url.startsWith('https://') || has(self.env)",message="remote endpoints must use HTTPS or declare their base URL input"
+// +kubebuilder:validation:XValidation:rule="!has(self.binding) || !self.binding || (!has(self.remote) && !has(self.mount) && !has(self.wellKnown))",message="a binding cannot be a remote app or declare browser routing"
 type App struct {
 	BuildRuntime `json:",inline"`
 
@@ -216,17 +225,13 @@ type Egress []EgressDestination
 
 type Hook struct {
 	Event    string `json:"event"`
-	Version  string `json:"version,omitempty"`
 	Path     string `json:"path"`
 	Runtime  string `json:"runtime"`
 	Checksum string `json:"checksum"`
 }
 
 func (h Hook) Key() string {
-	if h.Version == "" {
-		return h.Event
-	}
-	return h.Version + "/" + h.Event
+	return h.Event
 }
 
 type Artifact struct {
