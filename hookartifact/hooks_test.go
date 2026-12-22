@@ -17,6 +17,7 @@ func TestDiscoveryContract(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		files   fstest.MapFS
+		want    []string
 		invalid bool
 	}{
 		{
@@ -27,17 +28,31 @@ func TestDiscoveryContract(t *testing.T) {
 				"hooks/pre-delete.js":  {Data: []byte("")},
 				"hooks/post-delete":    {Data: []byte("#!/bin/sh\n"), Mode: 0o755},
 			},
+			[]string{"post-delete", "post-deploy", "pre-delete", "pre-deploy"},
 			false,
 		},
-		{"no hooks directory", fstest.MapFS{}, false},
-		{"duplicate event", fstest.MapFS{"hooks/pre-deploy.js": {}, "hooks/pre-deploy.py": {}}, true},
-		{"semver subdirectory", fstest.MapFS{"hooks/1.2.0/pre-deploy.py": {}}, true},
-		{"empty subdirectory", fstest.MapFS{"hooks/1.2.0": {Mode: fs.ModeDir}}, true},
-		{"removed pre-install", fstest.MapFS{"hooks/pre-install.py": {}}, true},
-		{"removed pre-upgrade", fstest.MapFS{"hooks/pre-upgrade.py": {}}, true},
-		{"unsupported extension", fstest.MapFS{"hooks/pre-deploy.sh": {}}, true},
-		{"symlink", fstest.MapFS{"hooks/pre-deploy.py": {Mode: fs.ModeSymlink}}, true},
-		{"executable permission", fstest.MapFS{"hooks/pre-deploy": {}}, true},
+		{"no hooks directory", fstest.MapFS{}, nil, false},
+		{
+			"python package marker",
+			fstest.MapFS{
+				"hooks/__init__.py":   {Data: []byte("")},
+				"hooks/pre-deploy.py": {Data: []byte("def run(): pass")},
+			},
+			[]string{"pre-deploy"},
+			false,
+		},
+		{"python package marker only", fstest.MapFS{"hooks/__init__.py": {Data: []byte("")}}, nil, false},
+		{"unknown python file", fstest.MapFS{"hooks/foo.py": {}}, nil, true},
+		{"duplicate event", fstest.MapFS{"hooks/pre-deploy.js": {}, "hooks/pre-deploy.py": {}}, nil, true},
+		{"semver subdirectory", fstest.MapFS{"hooks/1.2.0/pre-deploy.py": {}}, nil, true},
+		{"empty subdirectory", fstest.MapFS{"hooks/1.2.0": {Mode: fs.ModeDir}}, nil, true},
+		{"removed pre-install", fstest.MapFS{"hooks/pre-install.py": {}}, nil, true},
+		{"removed pre-upgrade", fstest.MapFS{"hooks/pre-upgrade.py": {}}, nil, true},
+		{"unsupported extension", fstest.MapFS{"hooks/pre-deploy.sh": {}}, nil, true},
+		{"symlink", fstest.MapFS{"hooks/pre-deploy.py": {Mode: fs.ModeSymlink}}, nil, true},
+		{"symlink package marker", fstest.MapFS{"hooks/__init__.py": {Mode: fs.ModeSymlink}}, nil, true},
+		{"directory package marker", fstest.MapFS{"hooks/__init__.py": {Mode: fs.ModeDir}}, nil, true},
+		{"executable permission", fstest.MapFS{"hooks/pre-deploy": {}}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			found, err := Discover(tc.files)
@@ -47,21 +62,26 @@ func TestDiscoveryContract(t *testing.T) {
 			if tc.invalid {
 				return
 			}
-			if len(found) != len(tc.files) {
-				t.Fatalf("got %d hooks, want %d: %v", len(found), len(tc.files), found)
-			}
+			var events []string
 			for _, h := range found {
 				if h.Key() != h.Event || !strings.HasPrefix(h.Checksum, "sha256:") {
 					t.Errorf("unexpected hook metadata: %+v", h)
 				}
+				events = append(events, h.Event)
 			}
-			if len(found) == 4 && !slices.Equal([]string{found[0].Event, found[1].Event, found[2].Event, found[3].Event}, []string{"post-delete", "post-deploy", "pre-delete", "pre-deploy"}) {
-				t.Errorf("unexpected event order: %v", found)
+			if !slices.Equal(events, tc.want) {
+				t.Errorf("events = %v, want %v", events, tc.want)
 			}
 		})
 	}
 	if _, err := Validate([]protocol.Hook{{Event: "post-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"}}); err == nil {
 		t.Error("Validate accepted mismatched hook metadata")
+	}
+	if _, err := Validate([]protocol.Hook{{Event: "__init__", Path: "hooks/__init__.py", Runtime: "python"}}); err == nil {
+		t.Error("Validate accepted hooks/__init__.py")
+	}
+	if !Ignored("hooks/__init__.py") || Ignored("hooks/pre-deploy.py") || Ignored("hooks/sub/__init__.py") {
+		t.Error("Ignored did not match only hooks/__init__.py")
 	}
 }
 
