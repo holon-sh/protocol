@@ -1,35 +1,43 @@
 package protocol_test
 
 import (
-	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/holon-sh/protocol"
 )
 
-func TestBuildRecordBindings(t *testing.T) {
-	sixtyFive := make([]string, 65)
-	for i := range sixtyFive {
-		sixtyFive[i] = fmt.Sprintf("p%d", i)
+func numbered(prefix string, n int) []string {
+	var values []string
+	for i := range n {
+		values = append(values, prefix+strconv.Itoa(i))
 	}
-	rec := func(rt protocol.BuildRuntime) protocol.BuildRecord {
-		return protocol.BuildRecord{SchemaVersion: 1, AppName: "app", Runtime: rt}
-	}
+	return values
+}
+
+func TestBuildRecordValidate(t *testing.T) {
+	const url = "https://api.example.com"
+	model := "holon/upload/pokeapi@sha256:" + strings.Repeat("0123456789abcdef", 4)
 	for _, tc := range []struct {
-		name   string
-		record protocol.BuildRecord
-		valid  bool
+		name    string
+		runtime protocol.BuildRuntime
+		valid   bool
 	}{
-		{"consumer with bindings", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"store"}}), true},
-		{"container binding", rec(protocol.BuildRuntime{Port: 8080, Binding: true}), true},
-		{"invalid binding name", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"BAD"}}), false},
-		{"duplicate binding", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"store", "store"}}), false},
-		{"self binding", rec(protocol.BuildRuntime{Port: 8080, Bindings: []string{"app"}}), false},
-		{"more than 64 bindings", rec(protocol.BuildRuntime{Port: 8080, Bindings: sixtyFive}), false},
-		{"remote binding", rec(protocol.BuildRuntime{Binding: true, Remote: &protocol.Remote{URL: "https://api.example.com"}}), false},
+		{"binding that uses a binding", protocol.BuildRuntime{Port: 8080, Binding: true, Bindings: []string{"store"}}, true},
+		{"invalid binding name", protocol.BuildRuntime{Port: 8080, Bindings: []string{"BAD"}}, false},
+		{"duplicate binding", protocol.BuildRuntime{Port: 8080, Bindings: []string{"store", "store"}}, false},
+		{"self binding", protocol.BuildRuntime{Port: 8080, Bindings: []string{"app"}}, false},
+		{"more than 64 bindings", protocol.BuildRuntime{Port: 8080, Bindings: numbered("p", 65)}, false},
+		{"remote binding", protocol.BuildRuntime{Binding: true, Remote: &protocol.Remote{URL: url}}, false},
+		{"OpenAPI remote", protocol.BuildRuntime{Remote: &protocol.Remote{URL: url, OpenAPI: model}}, true},
+		{"remote with a port", protocol.BuildRuntime{Port: 3000, Remote: &protocol.Remote{URL: url}}, false},
+		{"OpenAPI model without a digest", protocol.BuildRuntime{Remote: &protocol.Remote{URL: url, OpenAPI: "holon/upload/pokeapi"}}, false},
+		{"OpenAPI remote with headers", protocol.BuildRuntime{Remote: &protocol.Remote{URL: url, OpenAPI: model, Headers: map[string]string{"x-api-key": "key"}}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.record.Validate(); (err == nil) != tc.valid {
+			record := protocol.BuildRecord{SchemaVersion: 1, AppName: "app", Runtime: tc.runtime}
+			if err := record.Validate(); (err == nil) != tc.valid {
 				t.Errorf("Validate() = %v, want valid=%t", err, tc.valid)
 			}
 		})
