@@ -12,9 +12,6 @@ import (
 // +kubebuilder:validation:Pattern="^[^\\x00\\r\\n]*$"
 type Template = string
 
-// +kubebuilder:validation:MaxLength=128
-type InputName = string
-
 // +kubebuilder:validation:Pattern="^v-[0-9a-f]{24}$"
 type ConfigRevision = string
 
@@ -186,9 +183,10 @@ type OAuthClient struct {
 	// +kubebuilder:validation:MaxLength=1024
 	// +kubebuilder:validation:Pattern="^[^\\x00\\r\\n]+$"
 	ClientID string `json:"clientID"`
+	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern="^[A-Za-z_][A-Za-z0-9_]*$"
 	// +optional
-	ClientSecret InputName `json:"clientSecret,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
 }
 
 // +mapType=atomic
