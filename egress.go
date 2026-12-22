@@ -3,8 +3,10 @@ package protocol
 import (
 	"errors"
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -107,4 +109,14 @@ func (policy Egress) Validate(env map[string]Input) error {
 		}
 	}
 	return nil
+}
+
+func (policy Egress) Endpoints() []string {
+	var endpoints []string
+	for _, destination := range policy {
+		for _, port := range destination.Ports {
+			endpoints = append(endpoints, net.JoinHostPort(destination.Host, strconv.Itoa(int(port))))
+		}
+	}
+	return endpoints
 }
