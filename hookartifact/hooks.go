@@ -40,9 +40,6 @@ if inspect.isawaitable(result):
     async def finish():
         await result
     asyncio.run(finish())
-sys.stdout.flush()
-sys.stderr.flush()
-os._exit(0)
 `
 )
 
