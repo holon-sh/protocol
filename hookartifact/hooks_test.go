@@ -2,6 +2,9 @@ package hookartifact
 
 import (
 	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -59,5 +62,65 @@ func TestDiscoveryContract(t *testing.T) {
 	}
 	if _, err := Validate([]protocol.Hook{{Event: "post-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"}}); err == nil {
 		t.Error("Validate accepted mismatched hook metadata")
+	}
+}
+
+func TestCommand(t *testing.T) {
+	if got := Command(protocol.Hook{Runtime: "executable", Path: "hooks/pre-deploy"}); !slices.Equal(got, []string{"./hooks/pre-deploy"}) {
+		t.Fatalf("relative executable command = %q", got)
+	}
+	if got := Command(protocol.Hook{Runtime: "executable", Path: "/app/hooks/pre-deploy"}); !slices.Equal(got, []string{"/app/hooks/pre-deploy"}) {
+		t.Fatalf("absolute executable command = %q", got)
+	}
+	py := Command(protocol.Hook{Runtime: "python", Path: "hooks/pre-deploy.py"})
+	if len(py) != 5 || !slices.Equal(py[:3], []string{".venv/bin/python", "-B", "-c"}) || py[4] != "hooks/pre-deploy.py" {
+		t.Fatalf("python command = %q", py)
+	}
+	node := Command(protocol.Hook{Runtime: "node", Path: "hooks/pre-deploy.js"})
+	if len(node) != 5 || !slices.Equal(node[:3], []string{"node", "--input-type=module", "--eval"}) || node[4] != "hooks/pre-deploy.js" {
+		t.Fatalf("node command = %q", node)
+	}
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(argv []string) error {
+		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+		cmd.Dir = dir
+		return cmd.Run()
+	}
+
+	write("hooks/pre-deploy", "#!/bin/sh\nexit 0\n", 0o755)
+	if err := run(Command(protocol.Hook{Runtime: "executable", Path: "hooks/pre-deploy"})); err != nil {
+		t.Fatalf("executable hook failed: %v", err)
+	}
+
+	if _, err := exec.LookPath("node"); err == nil {
+		write("hooks/pre-deploy.js", "export async function run() {}\n", 0o644)
+		if err := run(node); err != nil {
+			t.Fatalf("node hook failed: %v", err)
+		}
+		write("hooks/pre-deploy.js", "export function run() { process.exitCode = 1; }\n", 0o644)
+		if err := run(node); err == nil {
+			t.Fatal("node hook with process.exitCode = 1 exited 0")
+		}
+	}
+
+	if pyBin, err := exec.LookPath("python3"); err == nil {
+		write("hooks/pre-deploy.py", "async def run():\n    pass\n", 0o644)
+		if err := run(append([]string{pyBin}, py[1:]...)); err != nil {
+			t.Fatalf("python hook failed: %v", err)
+		}
+		write("hooks/pre-deploy.py", "x = 1\n", 0o644)
+		if err := run(append([]string{pyBin}, py[1:]...)); err == nil {
+			t.Fatal("python hook without run() exited 0")
+		}
 	}
 }

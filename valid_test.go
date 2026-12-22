@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,5 +63,20 @@ func TestValidNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEgressEndpoints(t *testing.T) {
+	if got := protocol.Egress(nil).Endpoints(); len(got) != 0 {
+		t.Fatalf("nil egress endpoints = %q", got)
+	}
+	policy := protocol.Egress{
+		{Host: "api.example.com", Ports: []int32{80, 443}},
+		{Host: "2606:4700:4700::1111", Ports: []int32{443}},
+		{Host: "{API_HOST}", Ports: []int32{8443}},
+	}
+	want := []string{"api.example.com:80", "api.example.com:443", "[2606:4700:4700::1111]:443", "{API_HOST}:8443"}
+	if got := policy.Endpoints(); !slices.Equal(got, want) {
+		t.Fatalf("Endpoints() = %q, want %q", got, want)
 	}
 }
