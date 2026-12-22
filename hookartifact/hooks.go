@@ -96,6 +96,9 @@ func Discover(root fs.FS) ([]protocol.Hook, error) {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("hook must be a regular file: %s", name)
 		}
+		if Ignored(name) {
+			return nil
+		}
 		h, err := Parse(name, info.Mode().Perm()&0o111 != 0)
 		if err != nil {
 			return err
@@ -119,6 +122,10 @@ func ValidateDirectory(name string) error {
 		return nil
 	}
 	return fmt.Errorf("lifecycle hooks do not support subdirectories: %s", name)
+}
+
+func Ignored(name string) bool {
+	return name == "hooks/__init__.py"
 }
 
 func Checksum(r io.Reader) (string, error) {
