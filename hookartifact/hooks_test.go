@@ -114,9 +114,27 @@ func TestCommand(t *testing.T) {
 	}
 
 	if pyBin, err := exec.LookPath("python3"); err == nil {
-		write("hooks/pre-deploy.py", "async def run():\n    pass\n", 0o644)
+		write("hooks/pre-deploy.py", `import atexit
+from pathlib import Path
+
+buffered = open("buffered.txt", "w")
+atexit.register(lambda: Path("atexit.txt").write_text("ran"))
+
+async def run():
+    buffered.write("flushed")
+`, 0o644)
 		if err := run(append([]string{pyBin}, py[1:]...)); err != nil {
 			t.Fatalf("python hook failed: %v", err)
+		}
+		for name, want := range map[string]string{"atexit.txt": "ran", "buffered.txt": "flushed"} {
+			got, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || string(got) != want {
+				t.Fatalf("python shutdown %s = %q (%v), want %q", name, got, err, want)
+			}
+		}
+		write("hooks/pre-deploy.py", "def run():\n    raise RuntimeError('boom')\n", 0o644)
+		if err := run(append([]string{pyBin}, py[1:]...)); err == nil {
+			t.Fatal("python hook raising an exception exited 0")
 		}
 		write("hooks/pre-deploy.py", "x = 1\n", 0o644)
 		if err := run(append([]string{pyBin}, py[1:]...)); err == nil {
