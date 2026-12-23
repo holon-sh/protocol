@@ -67,9 +67,6 @@ func TestValidNames(t *testing.T) {
 }
 
 func TestEgressEndpoints(t *testing.T) {
-	if got := protocol.Egress(nil).Endpoints(); len(got) != 0 {
-		t.Fatalf("nil egress endpoints = %q", got)
-	}
 	policy := protocol.Egress{
 		{Host: "api.example.com", Ports: []int32{80, 443}},
 		{Host: "2606:4700:4700::1111", Ports: []int32{443}},

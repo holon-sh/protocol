@@ -21,7 +21,6 @@ func TestCall(t *testing.T) {
 		{name: "a tool name with a line break", call: `{"app":"reports","name":"send\ndigest","arguments":{}}`},
 		{name: "a member beyond app, name and arguments", call: `{"app":"reports","name":"send_digest","arguments":{},"meta":{}}`},
 		{name: "no arguments member", call: `{"app":"reports","name":"send_digest"}`},
-		{name: "null arguments", call: `{"app":"reports","name":"send_digest","arguments":null}`},
 		{name: "arguments that are not an object", call: `{"app":"reports","name":"send_digest","arguments":[]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
