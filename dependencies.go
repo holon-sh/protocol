@@ -1,5 +1,7 @@
 package protocol
 
+import "slices"
+
 func Dependencies(apps []App) []string {
 	var problems []string
 	byName := make(map[string]App, len(apps))
@@ -7,38 +9,52 @@ func Dependencies(apps []App) []string {
 		byName[app.Name] = app
 	}
 	for _, app := range apps {
-		variables := map[string]bool{}
+		if app.Binding && (app.Remote != nil || app.Mount != "") {
+			problems = append(problems, "binding "+app.Name+" cannot be a remote app or declare a browser mount")
+		}
 		for _, target := range app.Requires {
-			variable := DependencyEnvName(target)
 			if !ValidAppName(target) || target == app.Name {
 				problems = append(problems, "invalid dependency or self-reference: "+app.Name)
 			}
-			if _, ok := byName[target]; !ok {
+			dep, ok := byName[target]
+			if !ok {
 				problems = append(problems, "dependency "+app.Name+"."+target+" has no runtime")
+			} else if dep.Binding {
+				problems = append(problems, "dependency "+app.Name+"."+target+" is a binding; use bindings")
 			}
-			if _, exists := app.Env[variable]; variables[variable] || exists {
-				problems = append(problems, "conflicting dependency environment: "+app.Name+"."+variable)
+		}
+		if len(app.Bindings) > 64 || !ValidAppNames(app.Bindings) || slices.Contains(app.Bindings, app.Name) {
+			problems = append(problems, "invalid bindings on "+app.Name)
+		}
+		for _, target := range app.Bindings {
+			dep, ok := byName[target]
+			if !ok {
+				problems = append(problems, "binding "+app.Name+"."+target+" has no runtime")
+			} else if !dep.Binding {
+				problems = append(problems, "binding "+app.Name+"."+target+" is not a binding")
 			}
-			variables[variable] = true
+		}
+		for _, actor := range app.MayAct {
+			if !slices.Contains(app.Requires, actor) {
+				problems = append(problems, app.Name+" lets "+actor+" act for it without requiring it")
+			}
 		}
 	}
 	visiting := map[string]bool{}
-	visited := map[string]bool{}
 	var visit func(string)
 	visit = func(name string) {
-		if visiting[name] {
+		active, seen := visiting[name]
+		if active {
 			problems = append(problems, "dependency graph contains a cycle")
-			return
 		}
-		if visited[name] {
+		if seen {
 			return
 		}
 		visiting[name] = true
-		for _, target := range byName[name].Requires {
+		for _, target := range slices.Concat(byName[name].Requires, byName[name].Bindings) {
 			visit(target)
 		}
-		delete(visiting, name)
-		visited[name] = true
+		visiting[name] = false
 	}
 	for name := range byName {
 		visit(name)

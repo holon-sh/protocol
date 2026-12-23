@@ -12,9 +12,9 @@ func WritableApps(apps []App) []App {
 	for i := range result {
 		app := &result[i]
 		app.Release = nil
-		app.Applied = nil
-		app.Requires = slices.Clone(app.Requires)
-		slices.Sort(app.Requires)
+		app.Applied, app.Supplied = nil, nil
+		app.Requires, app.MayAct = slices.Sorted(slices.Values(app.Requires)), slices.Sorted(slices.Values(app.MayAct))
+		app.Bindings = slices.Sorted(slices.Values(app.Bindings))
 	}
 	slices.SortFunc(result, func(a, b App) int { return strings.Compare(a.Name, b.Name) })
 	return result

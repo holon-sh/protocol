@@ -1,46 +1,98 @@
 package hookartifact
 
 import (
+	"errors"
 	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"testing"
 	"testing/fstest"
+
+	"github.com/holon-sh/protocol"
 )
 
-func TestDiscoveryContract(t *testing.T) {
+func TestDiscover(t *testing.T) {
+	file := &fstest.MapFile{Data: []byte("abc"), Mode: 0o644}
+	const checksum = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	for _, tc := range []struct {
 		name    string
 		files   fstest.MapFS
+		want    []string
 		invalid bool
 	}{
-		{
-			"languages",
-			fstest.MapFS{
-				"hooks/pre-install.ts":       {},
-				"hooks/post-install.py":      {},
-				"hooks/1.2.0/pre-upgrade.js": {},
-				"hooks/1.2.0/post-downgrade": {Mode: 0o755},
-			},
-			false,
-		},
-
-		{"duplicate", fstest.MapFS{"hooks/pre-install.js": {}, "hooks/pre-install.py": {}}, true},
-		{"empty malformed boundary", fstest.MapFS{"hooks/1.2": {Mode: fs.ModeDir}}, true},
-		{"metadata", fstest.MapFS{"hooks/1.2.0+build/pre-upgrade.py": {}}, true},
-		{"prerelease", fstest.MapFS{"hooks/1.2.0-rc.1/pre-upgrade.py": {}}, false},
-		{"leading zero", fstest.MapFS{"hooks/01.2.0/pre-upgrade.py": {}}, true},
-		{"version prefix", fstest.MapFS{"hooks/v1.2.0/pre-upgrade.py": {}}, true},
-		{"placement", fstest.MapFS{"hooks/pre-upgrade.py": {}}, true},
-		{"rollback", fstest.MapFS{"hooks/1.2.0/pre-rollback.py": {}}, true},
-		{"symlink", fstest.MapFS{"hooks/pre-install.py": {Mode: fs.ModeSymlink}}, true},
-		{"executable permission", fstest.MapFS{"hooks/pre-install": {}}, true},
+		{"all events and runtimes", fstest.MapFS{
+			"hooks/pre-deploy.ts":  file,
+			"hooks/post-deploy.py": file,
+			"hooks/pre-delete.js":  file,
+			"hooks/post-delete":    {Data: file.Data, Mode: 0o755},
+		}, []string{"post-delete", "post-deploy", "pre-delete", "pre-deploy"}, false},
+		{"no hooks directory", fstest.MapFS{}, nil, false},
+		{"python package marker", fstest.MapFS{"hooks/__init__.py": file, "hooks/pre-deploy.py": file}, []string{"pre-deploy"}, false},
+		{"unknown event", fstest.MapFS{"hooks/pre-install.py": file}, nil, true},
+		{"duplicate event", fstest.MapFS{"hooks/pre-deploy.js": file, "hooks/pre-deploy.py": file}, nil, true},
+		{"subdirectory", fstest.MapFS{"hooks/1.2.0": {Mode: fs.ModeDir}}, nil, true},
+		{"unsupported extension", fstest.MapFS{"hooks/pre-deploy.sh": file}, nil, true},
+		{"symlink", fstest.MapFS{"hooks/pre-deploy.py": {Mode: fs.ModeSymlink}}, nil, true},
+		{"symlink package marker", fstest.MapFS{"hooks/__init__.py": {Mode: fs.ModeSymlink}}, nil, true},
+		{"no executable permission", fstest.MapFS{"hooks/pre-deploy": file}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			found, err := Discover(tc.files)
 			if (err != nil) != tc.invalid {
 				t.Fatalf("hooks=%v error=%v", found, err)
 			}
-			if !tc.invalid && len(found) != len(tc.files) {
-				t.Fatalf("missing hooks: %v", found)
+			var events []string
+			for _, h := range found {
+				if h.Checksum != checksum {
+					t.Errorf("%s checksum = %s, want %s", h.Path, h.Checksum, checksum)
+				}
+				events = append(events, h.Event)
+			}
+			if !slices.Equal(events, tc.want) {
+				t.Errorf("events = %v, want %v", events, tc.want)
+			}
+		})
+	}
+	if _, err := Validate([]protocol.Hook{{Event: "post-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"}}); err == nil {
+		t.Error("Validate accepted mismatched hook metadata")
+	}
+}
+
+func TestCommand(t *testing.T) {
+	const script = "#!/bin/sh\nprintf ran > ran.txt\n"
+	for _, tc := range []struct {
+		name, runtime, path, body string
+		fails                     bool
+	}{
+		{"executable", "executable", "hooks/pre-deploy", script, false},
+		{"absolute executable", "executable", filepath.Join(t.TempDir(), "pre-deploy"), script, false},
+		{"node", "node", "hooks/pre-deploy.js", "import {writeFileSync} from 'node:fs';\nexport async function run() { writeFileSync('ran.txt', 'ran'); }\n", false},
+		{"node exit code", "node", "hooks/pre-deploy.js", "export function run() { process.exitCode = 1; }\n", true},
+		{"python flushes open files", "python", "hooks/pre-deploy.py", "f = open('ran.txt', 'w')\nasync def run():\n    f.write('ran')\n", false},
+		{"python error", "python", "hooks/pre-deploy.py", "def run():\n    raise RuntimeError('boom')\n", true},
+		{"python without run", "python", "hooks/pre-deploy.py", "x = 1\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			write := func(name, body string) {
+				if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o755), os.WriteFile(name, []byte(body), 0o755)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(tc.path, tc.body)
+			if interpreter := map[string]string{"node": "node", "python": "python3"}[tc.runtime]; interpreter != "" {
+				if _, err := exec.LookPath(interpreter); err != nil {
+					t.Skip(err)
+				}
+				write(".venv/bin/python", "#!/bin/sh\nexec python3 \"$@\"\n")
+			}
+			argv := Command(protocol.Hook{Runtime: tc.runtime, Path: tc.path})
+			output, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput()
+			ran, _ := os.ReadFile("ran.txt")
+			if (err != nil) != tc.fails || (string(ran) == "ran") == tc.fails {
+				t.Errorf("Command() = %q: %v, ran.txt = %q\n%s", argv, err, ran, output)
 			}
 		})
 	}

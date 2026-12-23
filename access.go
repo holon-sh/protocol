@@ -4,13 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/holon-sh/protocol/oauthscope"
 )
-
-var ErrInvalidAccess = errors.New("invalid access configuration")
 
 func (access *AppAccess) Rules() iter.Seq2[string, AccessRule] {
 	return func(yield func(string, AccessRule) bool) {
@@ -30,20 +27,6 @@ func (rule AccessRule) Scopes() []string {
 		return nil
 	}
 	return rule.OAuth.Scopes
-}
-
-func SessionScopes(mode string, apps []App) []string {
-	var scopes []string
-	if mode == ModeDevelopment {
-		scopes = append(scopes, ScopeDevRead)
-	}
-	for _, app := range apps {
-		for _, rule := range app.Access.Rules() {
-			scopes = append(scopes, rule.Scopes()...)
-		}
-	}
-	slices.Sort(scopes)
-	return slices.Compact(scopes)
 }
 
 func ValidMCPName(name string) bool {
@@ -76,12 +59,12 @@ func ValidateAccess(access *AppAccess) error {
 func AccessPolicy(apps []App, identityConfigured bool) error {
 	for _, app := range apps {
 		if err := ValidateAccess(app.Access); err != nil {
-			return fmt.Errorf("%w: app %s: %w", ErrInvalidAccess, app.Name, err)
+			return fmt.Errorf("invalid access configuration: app %s: %w", app.Name, err)
 		}
 		if !identityConfigured {
 			for _, rule := range app.Access.Rules() {
 				if rule.OAuth != nil {
-					return fmt.Errorf("%w: app %s requires a configured identity provider", ErrInvalidAccess, app.Name)
+					return fmt.Errorf("invalid access configuration: app %s requires a configured identity provider", app.Name)
 				}
 			}
 		}

@@ -8,44 +8,68 @@ import (
 	"io"
 	"io/fs"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/holon-sh/protocol"
 )
 
-// boundaryVersion is a [semantic version] without build metadata.
-//
-// [semantic version]: https://semver.org/spec/v2.0.0.html
-var boundaryVersion = regexp.MustCompile(`^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$`)
-
 var runtimes = map[string]string{".js": "node", ".ts": "node", ".py": "python", "": "executable"}
 
-var versionedEvents = map[string]bool{
-	"pre-install": false, "post-install": false, "pre-delete": false, "post-delete": false,
-	"pre-upgrade": true, "post-upgrade": true, "pre-downgrade": true, "post-downgrade": true,
-}
+var events = []string{"pre-deploy", "post-deploy", "pre-delete", "post-delete"}
 
-func VersionedEvent(event string) bool {
-	return versionedEvents[event]
+const (
+	nodeHook = `const {pathToFileURL} = await import('node:url');
+const hook = await import(pathToFileURL(process.argv[1]).href);
+if (typeof hook.run !== 'function') throw new Error('Hook must export run()');
+await hook.run();
+await Promise.all([new Promise(resolve => process.stdout.write("", resolve)), new Promise(resolve => process.stderr.write("", resolve))]);
+process.exit();
+`
+	pythonHook = `import asyncio, importlib.util, inspect, os, sys
+sys.path.insert(0, os.getcwd())
+spec = importlib.util.spec_from_file_location('_holon_hook', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+handler = getattr(module, 'run', None)
+if not callable(handler):
+    raise TypeError('Hook must define run()')
+result = handler()
+if inspect.isawaitable(result):
+    async def finish():
+        await result
+    asyncio.run(finish())
+`
+)
+
+func Command(h protocol.Hook) []string {
+	switch h.Runtime {
+	case "python":
+		return []string{".venv/bin/python", "-B", "-c", pythonHook, h.Path}
+	case "node":
+		return []string{"node", "--input-type=module", "--eval", nodeHook, h.Path}
+	default:
+		if path.IsAbs(h.Path) {
+			return []string{h.Path}
+		}
+		return []string{"./" + h.Path}
+	}
 }
 
 func Parse(name string, executable bool) (protocol.Hook, error) {
 	directory, file := path.Split(name)
-	version, inside := strings.CutPrefix(directory, "hooks/")
 	ext := path.Ext(file)
 	runtime, supported := runtimes[ext]
-	if !inside || !supported {
+	if directory != "hooks/" || !supported {
 		return protocol.Hook{}, fmt.Errorf("unsupported hook file %s", name)
 	}
 	if runtime == "executable" && !executable {
 		return protocol.Hook{}, fmt.Errorf("%s must be executable", name)
 	}
-	h := protocol.Hook{Event: strings.TrimSuffix(file, ext), Version: strings.TrimSuffix(version, "/"), Path: name, Runtime: runtime}
-	versioned, known := versionedEvents[h.Event]
-	if !known || versioned != (h.Version != "") || ValidateDirectory(strings.TrimSuffix(directory, "/")) != nil {
-		return protocol.Hook{}, fmt.Errorf("invalid lifecycle event or version boundary: %s", name)
+	h := protocol.Hook{Event: strings.TrimSuffix(file, ext), Path: name, Runtime: runtime}
+	if !slices.Contains(events, h.Event) {
+		return protocol.Hook{}, fmt.Errorf("invalid lifecycle event: %s", name)
 	}
 	return h, nil
 }
@@ -67,7 +91,10 @@ func Discover(root fs.FS) ([]protocol.Hook, error) {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("hook must be a regular file or directory: %s", name)
+			return fmt.Errorf("hook must be a regular file: %s", name)
+		}
+		if Ignored(name) {
+			return nil
 		}
 		h, err := Parse(name, info.Mode().Perm()&0o111 != 0)
 		if err != nil {
@@ -91,10 +118,11 @@ func ValidateDirectory(name string) error {
 	if name == "hooks" {
 		return nil
 	}
-	if !boundaryVersion.MatchString(strings.TrimPrefix(name, "hooks/")) {
-		return fmt.Errorf("invalid lifecycle boundary directory: %s", name)
-	}
-	return nil
+	return fmt.Errorf("lifecycle hooks do not support subdirectories: %s", name)
+}
+
+func Ignored(name string) bool {
+	return name == "hooks/__init__.py"
 }
 
 func Checksum(r io.Reader) (string, error) {

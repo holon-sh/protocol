@@ -16,8 +16,22 @@ const (
 	ReasonProgressDeadline = "ProgressDeadlineExceeded"
 )
 
+const (
+	ConditionTrue  = "True"
+	ConditionFalse = "False"
+)
+
+const (
+	PhaseSucceeded = "Succeeded"
+	PhaseFailed    = "Failed"
+)
+
 type Owner struct {
-	Issuer  string `json:"issuer"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	Issuer string `json:"issuer"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
 	Subject string `json:"sub"`
 }
 
@@ -48,6 +62,18 @@ type InstalledRelease struct {
 	ServingVersion string `json:"servingVersion,omitempty"`
 }
 
+type DeniedEgress struct {
+	App    string `json:"app"`
+	Egress Egress `json:"egress"`
+}
+
+type Listing struct {
+	App        string   `json:"app"`
+	Name       string   `json:"name"`
+	Version    string   `json:"version"`
+	Registries []string `json:"registries"`
+}
+
 type SessionEndpoint struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
@@ -66,6 +92,7 @@ type SessionResponse struct {
 	Operation          *LifecycleOperation `json:"operation,omitempty"`
 	Lifecycle          *LifecycleStatus    `json:"lifecycle,omitempty"`
 	Releases           []InstalledRelease  `json:"releases,omitempty"`
+	DeniedEgress       []DeniedEgress      `json:"deniedEgress,omitempty"`
 	Detached           bool                `json:"detached,omitempty"`
 	BuildArchitectures []string            `json:"buildArchitectures,omitempty"`
 	UID                string              `json:"uid"`
@@ -73,6 +100,7 @@ type SessionResponse struct {
 	Generation         int64               `json:"generation,omitempty"`
 	Name               string              `json:"name"`
 	Endpoints          []SessionEndpoint   `json:"endpoints"`
+	Listings           []Listing           `json:"listings,omitempty"`
 	Conditions         []Condition         `json:"conditions"`
 	ExpiresAt          string              `json:"expiresAt,omitempty"`
 	Revision           string              `json:"revision"`
@@ -81,10 +109,6 @@ type SessionResponse struct {
 type Time time.Time
 
 func (value *Time) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
-		*value = Time{}
-		return nil
-	}
 	return (*time.Time)(value).UnmarshalJSON(data)
 }
 

@@ -13,8 +13,8 @@ import (
 
 func RemoteURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.RawPath != "" {
-		return nil, errors.New("remote endpoint must be an HTTPS URL without credentials, query, or fragment")
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawPath != "" {
+		return nil, errors.New("remote endpoint must be an HTTPS URL without credentials or fragment")
 	}
 	port, _ := strconv.ParseInt(cmp.Or(u.Port(), "443"), 10, 32)
 	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
@@ -53,15 +53,27 @@ func ValidRemoteHeader(name string) bool {
 	}, name)
 }
 
-// Validate checks the remote against the app's inputs. A placeholder in the URL may stand for a DNS label or a path
-// segment, so the URL must be valid with every declared input replaced by one.
+// Validate checks the remote against the app's inputs. A placeholder in the URL may stand for a DNS label, a path
+// segment, a query value, or—when the input declares a non-secret value or default—an HTTPS base URL, so the URL must
+// be valid with every declared input replaced by its non-secret value or default, or by a DNS label otherwise.
 func (r Remote) Validate(env map[string]Input) error {
 	declared := func(name string) (string, bool) {
-		_, ok := env[name]
-		return "holon.invalid", ok
+		input, ok := env[name]
+		if !ok {
+			return "", false
+		}
+		if !input.IsSecret {
+			if value := cmp.Or(input.Value, input.Default); value != nil && *value != "" {
+				return *value, true
+			}
+		}
+		return "holon.invalid", true
 	}
 	if _, err := r.Endpoint(declared); err != nil {
 		return err
+	}
+	if repository, digest, _ := strings.Cut(r.OpenAPI, "@"); r.OpenAPI != "" && (!ValidRepository(repository) || !ValidDigest(digest) || len(r.Headers) != 0) {
+		return errors.New("an OpenAPI remote names its model as <repository>@sha256:<digest> and sends no headers")
 	}
 	seen := map[string]bool{}
 	for name, template := range r.Headers {

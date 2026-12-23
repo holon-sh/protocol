@@ -1,13 +1,14 @@
 package protocol_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/holon-sh/protocol"
 )
 
-func TestImageReferenceContracts(t *testing.T) {
+func TestValidNames(t *testing.T) {
 	hex := strings.Repeat("0123456789abcdef", 4)
 	for _, tc := range []struct {
 		name           string
@@ -34,6 +35,21 @@ func TestImageReferenceContracts(t *testing.T) {
 			[]string{"ghcr.io/holon/echo@sha256:" + hex, "localhost:5000/echo:v1@sha256:" + hex, "docker.io/library/echo@sha256:" + hex},
 			[]string{"ghcr.io/holon/echo", "ghcr.io/holon/echo:v1", "holon/echo@sha256:" + hex, "docker.io/echo@sha256:" + hex, "ghcr.io/echo@sha512:" + hex + hex, "ghcr.io/echo@sha256:" + strings.ToUpper(hex)},
 		},
+		{
+			"environment name", protocol.ValidEnvName,
+			[]string{"API_KEY", "MCP_URL", "PEER_MCP_URL_SUFFIX", "PEER_MCP_TOKEN"},
+			[]string{protocol.PlatformEnv, "HOLON_ANYTHING", protocol.DependencyEnvName("peer"), "ANY_MCP_URL", protocol.OTELServiceNameEnv},
+		},
+		{
+			"remote header", protocol.ValidRemoteHeader,
+			[]string{"x-api-key", "Authorization", "x_api_key"},
+			[]string{"", "x api", "étag", "x-holon-tenant", "Mcp-Session-Id", "Content-Type", "cookie"},
+		},
+		{
+			"egress address", func(host string) bool { _, err := protocol.NormalizeEgressHost(host); return err == nil },
+			[]string{"1.1.1.1", "2606:4700:4700::1111"},
+			[]string{"10.0.12.34", "100.64.0.1", "fd00::1", "198.18.0.1", "169.254.169.254"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range tc.accept {
@@ -47,5 +63,17 @@ func TestImageReferenceContracts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEgressEndpoints(t *testing.T) {
+	policy := protocol.Egress{
+		{Host: "api.example.com", Ports: []int32{80, 443}},
+		{Host: "2606:4700:4700::1111", Ports: []int32{443}},
+		{Host: "{API_HOST}", Ports: []int32{8443}},
+	}
+	want := []string{"api.example.com:80", "api.example.com:443", "[2606:4700:4700::1111]:443", "{API_HOST}:8443"}
+	if got := policy.Endpoints(); !slices.Equal(got, want) {
+		t.Fatalf("Endpoints() = %q, want %q", got, want)
 	}
 }
