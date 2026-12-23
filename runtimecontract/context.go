@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/holon-sh/protocol"
 )
 
 // Holon's waypoint sets these on a request it admits, after removing any X-Holon-* header the client sent.
-// ContextHeader carries the signed caller context. CallerHeader carries "<session>/<app>", the app of the same session
-// that calls, a lifecycle hook's job calling as its app, and is absent when a person or the platform calls.
+// ContextHeader carries the signed caller context. CallerHeader carries "<session>/<app>" for peer app calls,
+// lifecycle hook jobs calling as their app, and platform controller bind or unbind calls to binding providers on behalf
+// of that app; it is absent when a person calls or the platform makes other calls.
 const (
 	ContextHeader = "X-Holon-Context"
 	CallerHeader  = "X-Holon-Caller"
@@ -24,6 +27,18 @@ const (
 	SubjectHeader = "X-Holon-Subject"
 	ActorHeader   = "X-Holon-Actor"
 )
+
+func FormatCallerHeader(session, app string) string {
+	return session + "/" + app
+}
+
+func ParseCallerHeader(raw string) (session, app string, ok bool) {
+	session, app, ok = strings.Cut(raw, "/")
+	if !ok || (session != protocol.ProductionName && !protocol.ValidSessionName(session)) || !protocol.ValidAppName(app) {
+		return "", "", false
+	}
+	return session, app, true
+}
 
 func DecodeContextClaims(token string, claims any) error {
 	parts := strings.Split(token, ".")

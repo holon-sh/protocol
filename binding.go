@@ -1,9 +1,11 @@
 package protocol
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 )
 
 const (
@@ -11,14 +13,25 @@ const (
 	ToolUnbind = "unbind"
 )
 
-type BindRequest struct {
-	App     string `json:"app"`
-	Session string `json:"session"`
-}
-
 type Binding struct {
 	Env    map[string]string `json:"env,omitempty"`
 	Egress Egress            `json:"egress,omitzero"`
+}
+
+func BindingIdentifier(app, session string) (string, error) {
+	if !ValidAppName(app) {
+		return "", fmt.Errorf("invalid binding app %q", app)
+	}
+	if session != ProductionName && !ValidSessionName(session) {
+		return "", fmt.Errorf("invalid binding session %q", session)
+	}
+	slug := strings.ReplaceAll(app, "-", "_")
+	if session == ProductionName {
+		return "app_" + slug, nil
+	}
+	sum := sha256.Sum256([]byte(session + "/" + app))
+	sessSlug := strings.ReplaceAll(session, "-", "_")
+	return fmt.Sprintf("dev_%s_%s_%x", slug[:min(len(slug), 24)], sessSlug[:min(len(sessSlug), 16)], sum[:4]), nil
 }
 
 func (b Binding) Normalize() (Binding, error) {
