@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/holon-sh/protocol/oauthscope"
@@ -28,20 +27,6 @@ func (rule AccessRule) Scopes() []string {
 		return nil
 	}
 	return rule.OAuth.Scopes
-}
-
-func SessionScopes(mode string, apps []App) []string {
-	var scopes []string
-	if mode == ModeDevelopment {
-		scopes = append(scopes, ScopeDevRead)
-	}
-	for _, app := range apps {
-		for _, rule := range app.Access.Rules() {
-			scopes = append(scopes, rule.Scopes()...)
-		}
-	}
-	slices.Sort(scopes)
-	return slices.Compact(scopes)
 }
 
 func ValidMCPName(name string) bool {

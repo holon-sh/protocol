@@ -1,10 +1,19 @@
 package protocol_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/holon-sh/protocol"
 )
+
+func numbered(prefix string, n int) []string {
+	var values []string
+	for i := range n {
+		values = append(values, prefix+strconv.Itoa(i))
+	}
+	return values
+}
 
 func TestDependencies(t *testing.T) {
 	app := func(name string, runtime protocol.BuildRuntime) protocol.App {

@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,14 +39,6 @@ func ValidDigest(value string) bool {
 
 func ValidRepository(value string) bool {
 	return len(value) <= 255 && repositoryPattern.MatchString(value)
-}
-
-func ValidRegistryHost(value string) bool {
-	if len(value) > 253 || strings.TrimSpace(value) != value {
-		return false
-	}
-	parsed, err := url.Parse("//" + value)
-	return err == nil && parsed.Host == value && parsed.Hostname() != ""
 }
 
 func ValidImageRepositoryPrefix(prefix string) bool {

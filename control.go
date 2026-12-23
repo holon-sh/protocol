@@ -104,15 +104,6 @@ type LogRecord struct {
 	Attributes map[string]string `description:"The record's other attributes, named as Loki labels, such as holon_lifecycle_hook." json:"attributes,omitempty"`
 }
 
-// Line renders the record as GET /sessions/{id}/logs streams it: "time severity app body trace_id=…".
-func (r LogRecord) Line() string {
-	line := r.Time + " " + r.Severity + " " + r.App + " " + r.Body
-	if r.TraceID != "" {
-		line += " trace_id=" + r.TraceID
-	}
-	return line + "\n"
-}
-
 // Caller is the get_identity reply. Identity is present and null when identity is disabled.
 type Caller struct {
 	Identity     *CallerIdentity    `json:"identity"`
