@@ -10,8 +10,6 @@ import (
 	"github.com/holon-sh/protocol/oauthscope"
 )
 
-var ErrInvalidAccess = errors.New("invalid access configuration")
-
 func (access *AppAccess) Rules() iter.Seq2[string, AccessRule] {
 	return func(yield func(string, AccessRule) bool) {
 		if access == nil || access.Server == nil || !yield("access.server", *access.Server) {
@@ -76,12 +74,12 @@ func ValidateAccess(access *AppAccess) error {
 func AccessPolicy(apps []App, identityConfigured bool) error {
 	for _, app := range apps {
 		if err := ValidateAccess(app.Access); err != nil {
-			return fmt.Errorf("%w: app %s: %w", ErrInvalidAccess, app.Name, err)
+			return fmt.Errorf("invalid access configuration: app %s: %w", app.Name, err)
 		}
 		if !identityConfigured {
 			for _, rule := range app.Access.Rules() {
 				if rule.OAuth != nil {
-					return fmt.Errorf("%w: app %s requires a configured identity provider", ErrInvalidAccess, app.Name)
+					return fmt.Errorf("invalid access configuration: app %s requires a configured identity provider", app.Name)
 				}
 			}
 		}

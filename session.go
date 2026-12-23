@@ -6,15 +6,14 @@ import (
 )
 
 const (
-	ConditionReady            = "Ready"
-	ConditionAvailable        = "Available"
-	ConditionEgressRestricted = "EgressRestricted"
-	ReasonInvalidIdentity     = "InvalidIdentity"
-	ReasonInvalidExpiry       = "InvalidExpiry"
-	ReasonInvalidSpec         = "InvalidSpec"
-	ReasonDeleting            = "Deleting"
-	ReasonLeaseExpired        = "LeaseExpired"
-	ReasonProgressDeadline    = "ProgressDeadlineExceeded"
+	ConditionReady         = "Ready"
+	ConditionAvailable     = "Available"
+	ReasonInvalidIdentity  = "InvalidIdentity"
+	ReasonInvalidExpiry    = "InvalidExpiry"
+	ReasonInvalidSpec      = "InvalidSpec"
+	ReasonDeleting         = "Deleting"
+	ReasonLeaseExpired     = "LeaseExpired"
+	ReasonProgressDeadline = "ProgressDeadlineExceeded"
 )
 
 const (
@@ -23,8 +22,6 @@ const (
 )
 
 const (
-	PhasePending   = "Pending"
-	PhaseRunning   = "Running"
 	PhaseSucceeded = "Succeeded"
 	PhaseFailed    = "Failed"
 )
@@ -112,10 +109,6 @@ type SessionResponse struct {
 type Time time.Time
 
 func (value *Time) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
-		*value = Time{}
-		return nil
-	}
 	return (*time.Time)(value).UnmarshalJSON(data)
 }
 

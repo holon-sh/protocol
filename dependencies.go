@@ -51,10 +51,7 @@ func Dependencies(apps []App) []string {
 			return
 		}
 		visiting[name] = true
-		for _, target := range byName[name].Requires {
-			visit(target)
-		}
-		for _, target := range byName[name].Bindings {
+		for _, target := range slices.Concat(byName[name].Requires, byName[name].Bindings) {
 			visit(target)
 		}
 		visiting[name] = false

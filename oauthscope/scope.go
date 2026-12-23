@@ -10,9 +10,7 @@ func ValidScopes(scopes []string) bool {
 		len(slices.Compact(slices.Sorted(slices.Values(scopes)))) == len(scopes)
 }
 
-const ScopePattern = `^[\x21\x23-\x5B\x5D-\x7E]+$`
-
-var scopePattern = regexp.MustCompile(ScopePattern)
+var scopePattern = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]+$`)
 
 // ValidScope reports whether scope is an [RFC 6749 §3.3] scope-token of at most 256 bytes.
 //

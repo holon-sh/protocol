@@ -41,8 +41,3 @@ func (b Binding) Normalize() (Binding, error) {
 	}
 	return Binding{Env: maps.Clone(b.Env), Egress: egress}, nil
 }
-
-func (b Binding) Validate() error {
-	_, err := b.Normalize()
-	return err
-}
