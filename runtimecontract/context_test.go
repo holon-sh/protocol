@@ -29,9 +29,11 @@ func TestCallerHeader(t *testing.T) {
 		"admin/digest",
 		"production/api",
 		" production/digest",
+		"production/digest ",
 		"/digest",
 		"production/",
 		"UPPER/digest",
+		"production/UPPER",
 	} {
 		if session, app, ok := runtimecontract.ParseCallerHeader(raw); ok || session != "" || app != "" {
 			t.Errorf("ParseCallerHeader(%q) = (%q, %q, %v), want (\"\", \"\", false)", raw, session, app, ok)

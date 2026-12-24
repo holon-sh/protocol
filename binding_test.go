@@ -56,8 +56,12 @@ func TestBindingIdentifier(t *testing.T) {
 	}{
 		{"empty app", "", protocol.ProductionName},
 		{"reserved app", "api", protocol.ProductionName},
+		{"uppercase app", "Digest", protocol.ProductionName},
+		{"oversized app", strings.Repeat("b", 50), protocol.ProductionName},
 		{"empty session", "digest", ""},
 		{"admin host session", "digest", "admin"},
+		{"uppercase session", "digest", "UPPER"},
+		{"oversized session", "digest", strings.Repeat("a", 64)},
 	} {
 		if got, err := protocol.BindingIdentifier(tc.app, tc.session); err == nil {
 			t.Errorf("%s: BindingIdentifier(%q, %q) = %q, want error", tc.name, tc.app, tc.session, got)
