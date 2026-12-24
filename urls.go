@@ -93,14 +93,13 @@ func SessionAudience(origin, mode, sessionID string) (string, error) {
 }
 
 func ParseSessionAudience(origin, audience string) (string, string, bool) {
-	host, sessionID, _ := ParseHost(origin, strings.TrimPrefix(audience, HTTPSPrefix))
-	mode := ModeDevelopment
-	if host == BaseHost {
-		mode = ModeProduction
+	authority, secure := strings.CutPrefix(audience, HTTPSPrefix)
+	host, sessionID, _ := ParseHost(origin, authority)
+	switch {
+	case secure && host == BaseHost:
+		return ModeProduction, "", true
+	case secure && host == SessionHost:
+		return ModeDevelopment, sessionID, true
 	}
-	expected, err := SessionAudience(origin, mode, sessionID)
-	if err != nil || audience != expected {
-		return "", "", false
-	}
-	return mode, sessionID, true
+	return "", "", false
 }
