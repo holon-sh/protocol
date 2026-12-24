@@ -36,10 +36,10 @@ func (r Remote) Endpoint(lookup func(string) (string, bool)) (*url.URL, error) {
 }
 
 func ValidRemoteHeader(name string) bool {
-	name = strings.ToLower(name)
+	lower := strings.ToLower(name)
 	if !validHeaderFieldName(name) || slices.ContainsFunc(
 		[]string{"x-holon-", "x-forwarded-", "x-envoy-", "x-b3-", "mcp-", "sec-"},
-		func(prefix string) bool { return strings.HasPrefix(name, prefix) },
+		func(prefix string) bool { return strings.HasPrefix(lower, prefix) },
 	) {
 		return false
 	}
@@ -50,7 +50,7 @@ func ValidRemoteHeader(name string) bool {
 		"accept", "accept-encoding", "transfer-encoding", "te",
 		"trailer", "upgrade", "keep-alive", "baggage",
 		"traceparent", "tracestate",
-	}, name)
+	}, lower)
 }
 
 // Validate checks the remote against the app's inputs. A placeholder in the URL may stand for a DNS label, a path
