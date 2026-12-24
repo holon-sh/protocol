@@ -1,8 +1,7 @@
 package protocol
 
 const (
-	SchemeHTTPS         = "https"
-	HTTPSPrefix         = SchemeHTTPS + "://"
+	HTTPSPrefix         = "https://"
 	APIPathSessions     = "/sessions"
 	MCPPathPrefix       = "/mcp/"
 	MCPPath             = "/mcp"

@@ -33,7 +33,7 @@ func ValidMCPName(name string) bool {
 	return name != "" && len(name) <= 1024 && utf8.ValidString(name) && ValidInputValue(name)
 }
 
-func ValidateAccess(access *AppAccess) error {
+func validateAccess(access *AppAccess, identityConfigured bool) error {
 	if access == nil || access.Server == nil {
 		return errors.New("access.server must be explicit; use {} for public access")
 	}
@@ -52,21 +52,17 @@ func ValidateAccess(access *AppAccess) error {
 		if !oauthscope.ValidScopes(rule.Scopes()) {
 			return fmt.Errorf("%s: oauth.scopes must contain unique OAuth scope tokens of at most 256 bytes", path)
 		}
+		if rule.OAuth != nil && !identityConfigured {
+			return fmt.Errorf("%s: oauth requires a configured identity provider", path)
+		}
 	}
 	return nil
 }
 
 func AccessPolicy(apps []App, identityConfigured bool) error {
 	for _, app := range apps {
-		if err := ValidateAccess(app.Access); err != nil {
+		if err := validateAccess(app.Access, identityConfigured); err != nil {
 			return fmt.Errorf("invalid access configuration: app %s: %w", app.Name, err)
-		}
-		if !identityConfigured {
-			for _, rule := range app.Access.Rules() {
-				if rule.OAuth != nil {
-					return fmt.Errorf("invalid access configuration: app %s requires a configured identity provider", app.Name)
-				}
-			}
 		}
 	}
 	return nil
