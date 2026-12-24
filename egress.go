@@ -43,9 +43,8 @@ func NormalizeEgressHost(host string) (string, error) {
 		return address.Unmap().String(), nil
 	}
 	name := strings.TrimSuffix(strings.ToLower(host), ".")
-	domain := strings.TrimSuffix(name, ".")
-	if !strings.ContainsAny(name, "abcdefghijklmnopqrstuvwxyz") || len(domain) > 253 || !strings.Contains(domain, ".") ||
-		slices.ContainsFunc(strings.Split(domain, "."), func(label string) bool { return !ValidDNSLabel(label) }) {
+	if !strings.ContainsAny(name, "abcdefghijklmnopqrstuvwxyz") || len(name) > 253 || !strings.Contains(name, ".") ||
+		slices.ContainsFunc(strings.Split(name, "."), func(label string) bool { return !ValidDNSLabel(label) }) {
 		return "", errors.New("egress requires exact DNS hostnames or IP addresses")
 	}
 	return name, nil
