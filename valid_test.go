@@ -43,7 +43,7 @@ func TestValidNames(t *testing.T) {
 		{
 			"remote header", protocol.ValidRemoteHeader,
 			[]string{"x-api-key", "Authorization", "x_api_key"},
-			[]string{"", "x api", "étag", "x-holon-tenant", "Mcp-Session-Id", "Content-Type", "cookie"},
+			[]string{"", "x api", "étag", "X-Api-\u212Aey", "x-holon-tenant", "Mcp-Session-Id", "Content-Type", "cookie"},
 		},
 		{
 			"egress address", func(host string) bool { _, err := protocol.NormalizeEgressHost(host); return err == nil },
