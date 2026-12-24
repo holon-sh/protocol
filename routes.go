@@ -22,7 +22,7 @@ var wellKnownName = regexp.MustCompile(`^[a-z0-9]([-._a-z0-9]*[a-z0-9])?$`)
 func ParseWebPath(raw string) (string, bool) {
 	u, err := url.ParseRequestURI(raw)
 	if err != nil || u.IsAbs() || u.RawPath != "" || u.EscapedPath() != u.Path || !strings.HasPrefix(u.Path, "/") ||
-		strings.ContainsAny(u.Path, "\\\x00") || (u.Path != "/" && path.Clean(u.Path) != strings.TrimSuffix(u.Path, "/")) {
+		(u.Path != "/" && path.Clean(u.Path) != strings.TrimSuffix(u.Path, "/")) {
 		return "", false
 	}
 	return u.Path, u.Path != MCPPath
