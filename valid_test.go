@@ -16,6 +16,16 @@ func TestValidNames(t *testing.T) {
 		accept, reject []string
 	}{
 		{
+			"app", protocol.ValidAppName,
+			[]string{"digest", "my-app", strings.Repeat("b", 49)},
+			[]string{"", "api", "../bad", "Digest", " digest", strings.Repeat("b", 50)},
+		},
+		{
+			"session", protocol.ValidSessionName,
+			[]string{"pr-42", strings.Repeat("a", 63)},
+			[]string{"", protocol.ProductionName, "admin", "dev", "console", "UPPER", "pr-42 ", strings.Repeat("a", 64)},
+		},
+		{
 			"digest", protocol.ValidDigest,
 			[]string{"sha256:" + hex},
 			[]string{"sha256:" + strings.ToUpper(hex), "sha512:" + hex + hex, "sha256:" + hex[:63], hex},

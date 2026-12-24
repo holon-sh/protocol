@@ -56,13 +56,10 @@ func TestBindingIdentifier(t *testing.T) {
 	}{
 		{"empty app", "", protocol.ProductionName},
 		{"reserved app", "api", protocol.ProductionName},
-		{"path traversal app", "../bad", protocol.ProductionName},
 		{"uppercase app", "Digest", protocol.ProductionName},
 		{"oversized app", strings.Repeat("b", 50), protocol.ProductionName},
 		{"empty session", "digest", ""},
 		{"admin host session", "digest", "admin"},
-		{"dev host session", "digest", "dev"},
-		{"console host session", "digest", "console"},
 		{"uppercase session", "digest", "UPPER"},
 		{"oversized session", "digest", strings.Repeat("a", 64)},
 	} {

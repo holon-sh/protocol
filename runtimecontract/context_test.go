@@ -27,8 +27,6 @@ func TestCallerHeader(t *testing.T) {
 		"production",
 		"production/digest/extra",
 		"admin/digest",
-		"dev/digest",
-		"console/digest",
 		"production/api",
 		" production/digest",
 		"production/digest ",
