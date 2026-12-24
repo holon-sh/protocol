@@ -16,6 +16,7 @@ func TestRemoteBaseURLPlaceholderValidation(t *testing.T) {
 	}
 	for name, env := range map[string]map[string]protocol.Input{
 		"an HTTP default": {"OM_BASEURL": {Default: &httpURL}},
+		"two final dots":  {"OM_BASEURL": {Default: new("https://api.example.com../v1")}},
 		"no default":      {"OM_BASEURL": {IsRequired: true}},
 		"a secret input":  {"OM_BASEURL": {Default: &https, IsSecret: true}},
 	} {
