@@ -33,10 +33,20 @@ type Install struct {
 	Commands [][]string `json:"commands,omitempty"`
 }
 
+// WhiteoutPrefix begins the name of an entry that removes a file from the overlay below it, as in an [image layer]:
+// the entry docs/.wh.old.md of an overlay that lies over a Base removes docs/old.md, and all below it.
+//
+// [image layer]: https://github.com/opencontainers/image-spec/blob/v1.1.1/layer.md#whiteouts
+const WhiteoutPrefix = ".wh."
+
 // Reload names the overlay a pod runs, the digest of a blob in the app's repository, and the optional steps of the
 // app's recipe that this save asks for.
 type Reload struct {
 	Source string `json:"source"`
+	// Base is the digest of an overlay that Source lies over. Source then holds only what differs from Base: the
+	// files that are new or changed, and a whiteout for each one that is gone. A save of a large source sends that
+	// much instead of all of it, and a pod that keeps Base need not fetch it again.
+	Base string `json:"base,omitempty"`
 	Page   bool   `json:"page,omitempty"`
 	Hook   bool   `json:"hook,omitempty"`
 	// Mount is the path at which browsers load the app's page, such as "/chat/". With Page, it asks a pod whose
