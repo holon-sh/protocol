@@ -11,9 +11,7 @@ import (
 	"maps"
 	"path"
 	"regexp"
-	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/holon-sh/protocol"
@@ -26,7 +24,8 @@ type Profile int
 const (
 	// Development installs what the project declares, development dependencies included.
 	Development Profile = iota
-	// Deployment installs exactly what the lockfile names and leaves out what only a build needs.
+	// Deployment holds uv and pnpm to the project's lockfile, which npm may still go beyond, and has Prune remove what only
+	// a build needs.
 	Deployment
 )
 
@@ -34,9 +33,7 @@ type Recipe struct {
 	// Inputs are the files whose bytes decide what Install produces.
 	Inputs []string
 	// Open reports that Install reads more of the project than Inputs name: it runs scripts of the project's own, or
-	// installs packages from the project's folders. Only running it tells whether what it produced is current. For a
-	// deployment it also reports that Install may run a script of a package the project depends on, or a build of the
-	// project that may see what a caller adds beside it.
+	// installs packages from the project's folders. Only running it tells whether what it produced is current.
 	Open    bool
 	Install [][]string
 	// Dependencies are the directories Install fills. They change less often than the rest of a project, so a
@@ -103,14 +100,17 @@ func Project(source fs.FS, profile Profile) (Recipe, error) {
 
 func list(source fs.FS) (files []string, err error) {
 	err = fs.WalkDir(source, ".", func(name string, entry fs.DirEntry, err error) error {
-		// .holon holds tooling of the caller's, which is not the project's.
-		if err == nil && name == ".holon" {
-			return fs.SkipDir
-		}
-		if err == nil && !entry.IsDir() {
+		switch {
+		case err != nil:
+			return err
+		case slices.Contains(Generated, name):
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+		case !entry.IsDir():
 			files = append(files, name)
 		}
-		return err
+		return nil
 	})
 	return files, err
 }
@@ -163,9 +163,6 @@ func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
 	if profile == Deployment {
 		sync = append(sync, "--locked", "--no-dev")
 	}
-	// uv installs what [its sources] name from the project's folders, and builds the project with its own backend.
-	//
-	// [its sources]: https://docs.astral.sh/uv/concepts/projects/dependencies/#dependency-sources
 	manifest, err := fs.ReadFile(source, "pyproject.toml")
 	if err != nil {
 		return Recipe{}, err
@@ -175,45 +172,16 @@ func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
 			return slices.Contains([]string{"pyproject.toml", "setup.py", "setup.cfg"}, path.Base(n)) || path.Ext(n) == ".txt" && strings.HasPrefix(path.Base(n), "requirements") ||
 				slices.Contains([]string{"uv.lock", "uv.toml", ".python-version"}, n)
 		}),
-		Open: bytes.Contains(manifest, []byte("tool.uv.sources")) || bytes.Contains(manifest, []byte("tool.uv.workspace")) ||
-			profile == Deployment && uvBuildLooksAround(string(manifest), files),
+		Open:    uvLocal.Match(manifest),
 		Install: [][]string{sync}, Dependencies: []string{".venv"}, Start: []string{".venv/bin/python", "-m", "holon.serve"},
 	}, nil
 }
 
-var (
-	uvPackage    = regexp.MustCompile(`\bpackage["']?\s*=\s*true\b`)
-	uvNoPackage  = regexp.MustCompile(`(?m)^\[tool\.uv\][^\[]*^package\s*=\s*false\b`)
-	uvMentioned  = regexp.MustCompile(`\buv\b`)
-	setuptools   = regexp.MustCompile(`(?m)^\[build-system\]\s*^requires\s*=\s*\["setuptools([<>=!~ ][^"@]*)?"\]\s*^build-backend\s*=\s*"setuptools\.build_meta"\s*(^\[|\z)`)
-	listPackages = regexp.MustCompile(`(?m)^\[tool\.setuptools\]\s*^packages\s*=\s*\[[^\[\]#]*\]\s*(^\[|\z)`)
-)
-
-// uvBuildLooksAround reports whether uv [builds the project] in a way that may depend on which folders are beside it. The
-// one build known not to is that of setuptools alone, with a list of [packages] and no other setting, as in a new app.
-// Anything written in another way counts as looking around.
+// uvLocal finds what may install a package from the project's folders: a key for [uv's sources or workspace], in each of
+// the ways that TOML can write one, or a dependency on a file.
 //
-// [builds the project]: https://docs.astral.sh/uv/concepts/projects/config/#build-systems
-// [packages]: https://setuptools.pypa.io/en/latest/userguide/package_discovery.html
-func uvBuildLooksAround(manifest string, files []string) bool {
-	switch {
-	case !strings.Contains(manifest, "build-system"):
-		return uvPackage.MatchString(manifest)
-	case strings.Contains(manifest, `"""`), strings.Contains(manifest, "'''"): // may quote what the patterns look for
-		return true
-	case uvNoPackage.MatchString(manifest):
-		return false
-	}
-	configured := slices.ContainsFunc([]string{"setup.py", "setup.cfg", "MANIFEST.in", "uv.toml"}, func(n string) bool { return slices.Contains(files, n) })
-	// The two tables name setuptools three times. Once more is another setting or a plugin.
-	return configured || uvMentioned.MatchString(manifest) || strings.Count(manifest, "setuptools") != 3 ||
-		!setuptools.MatchString(manifest) || !listPackages.MatchString(manifest)
-}
-
-// packages are the packages that a package.json, or its copy in a lockfile, asks for.
-type packages struct {
-	Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]string
-}
+// [uv's sources or workspace]: https://docs.astral.sh/uv/concepts/projects/dependencies/#dependency-sources
+var uvLocal = regexp.MustCompile(`(?s)uv\b.*\b(sources|workspace)["']?\s*[\].=]|@\s*file:`)
 
 func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	if other := keep([]string{"bun.lock", "bun.lockb", ".bun-version", "yarn.lock"}, func(n string) bool { return slices.Contains(files, n) }); len(other) > 0 {
@@ -224,12 +192,12 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		return Recipe{}, err
 	}
 	var manifest struct {
-		packages
+		Dependencies, DevDependencies, OptionalDependencies, PeerDependencies, Overrides, Resolutions, PNPM any
+
 		PackageManager string            `json:"packageManager"`
 		Engines        map[string]string `json:"engines"`
 		Scripts        map[string]string `json:"scripts"`
 		Workspaces     json.RawMessage   `json:"workspaces"`
-		PNPM           json.RawMessage   `json:"pnpm"`
 		DevEngines     struct {
 			PackageManager json.RawMessage `json:"packageManager"`
 		} `json:"devEngines"`
@@ -276,89 +244,55 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	r := Recipe{
 		Inputs: keep(files, func(n string) bool {
 			return strings.HasPrefix(n, "patches/") ||
-				slices.Contains([]string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "binding.gyp", ".npmrc", ".pnpmfile.cjs", "pnpmfile.cjs"}, path.Base(n))
+				slices.Contains([]string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "binding.gyp", ".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpmfile.cjs"}, path.Base(n))
 		}),
 		Install: [][]string{{manager, "install"}}, Dependencies: []string{"node_modules"}, Start: []string{"node_modules/.bin/holon-serve"},
 	}
 	if manifest.Scripts["build"] != "" {
 		r.Build = [][]string{{manager, "run", "build"}}
 	}
-	// npm and pnpm run [these scripts] of the project on an install, compile its binding.gyp if it has one, and install
-	// a [local path] as it is then.
+	// npm and pnpm run [these scripts] of the project on an install and compile its binding.gyp if it has one, and pnpm runs
+	// its .pnpmfile.
 	//
 	// [these scripts]: https://docs.npmjs.com/cli/v11/using-npm/scripts#npm-install
-	// [local path]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#local-paths
-	local := func(versions map[string]string) bool {
-		for _, version := range versions {
-			if slices.ContainsFunc([]string{"file:", "link:", "workspace:", "portal:", ".", "/", "~"}, func(prefix string) bool { return strings.HasPrefix(version, prefix) }) {
-				return true
-			}
-		}
-		return false
-	}
 	scripts := []string{
 		"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
 		"predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall",
 	}
-	r.Open = len(manifest.Workspaces) != 0 || slices.Contains(files, "pnpm-workspace.yaml") || slices.Contains(files, "binding.gyp") ||
-		local(manifest.Dependencies) || local(manifest.DevDependencies) || local(manifest.OptionalDependencies) ||
-		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" })
-	if profile == Development {
-		return r, nil
-	}
-	if manager == "npm" {
-		// npm reads the shrinkwrap if a project has both.
-		lock, err := fs.ReadFile(source, "npm-shrinkwrap.json")
-		if err != nil {
-			lock, _ = fs.ReadFile(source, "package-lock.json")
+	r.Open = len(manifest.Workspaces) != 0 ||
+		slices.ContainsFunc([]string{"pnpm-workspace.yaml", "binding.gyp", ".pnpmfile.cjs", ".pnpmfile.mjs"}, func(n string) bool { return slices.Contains(files, n) }) ||
+		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" }) ||
+		slices.ContainsFunc([]any{
+			manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies, manifest.PeerDependencies,
+			manifest.Overrides, manifest.Resolutions, manifest.PNPM,
+		}, local)
+	if profile == Deployment && manager == "pnpm" {
+		// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
+		r.Prune = [][]string{{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}}
+		if slices.Contains(files, "pnpm-lock.yaml") {
+			r.Install = [][]string{{"pnpm", "install", "--frozen-lockfile"}}
 		}
-		r.Open = r.Open || npmRunsScripts(lock, manifest.packages)
-		return r, nil
 	}
-	// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
-	r.Prune = [][]string{{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}}
-	locked := slices.Contains(files, "pnpm-lock.yaml")
-	if locked {
-		r.Install = [][]string{{"pnpm", "install", "--frozen-lockfile"}}
-	}
-	// Since version 10, pnpm runs a dependency's script only if [a setting] allows it. package.json and .npmrc hold
-	// settings, and pnpm runs as the version that packageManager names.
-	//
-	// [a setting]: https://pnpm.io/10.x/settings#build-settings
-	_, version, pinned := strings.Cut(manifest.PackageManager, "@")
-	major, _, _ := strings.Cut(version, ".")
-	number, _ := strconv.Atoi(major)
-	r.Open = r.Open || !locked || len(manifest.PNPM) != 0 || pinned && number < 10 ||
-		slices.ContainsFunc([]string{".npmrc", ".pnpmfile.cjs"}, func(n string) bool { return slices.Contains(files, n) })
 	return r, nil
 }
 
-// npmRunsScripts reports whether npm may run a script of a package it installs from lock for a project that wants these
-// packages. No lockfile, or one that names other packages than the project wants, does not say what npm installs.
-func npmRunsScripts(lock []byte, wants packages) bool {
-	var locked struct {
-		Packages map[string]struct {
-			packages
-			HasInstallScript bool
-			Resolved         string
-			OS               []string
-		}
-	}
-	if err := json.Unmarshal(lock, &locked); err != nil {
-		return true
-	}
-	has := locked.Packages[""]
-	if !maps.Equal(has.Dependencies, wants.Dependencies) || !maps.Equal(has.DevDependencies, wants.DevDependencies) ||
-		!maps.Equal(has.OptionalDependencies, wants.OptionalDependencies) || !maps.Equal(has.PeerDependencies, wants.PeerDependencies) {
-		return true
-	}
-	for _, p := range locked.Packages {
-		// npm prepares a package from Git with the package's own scripts, which the lockfile does not mark. It leaves out
-		// a package for other systems, as fsevents is on Linux. One for other processors counts as installed.
-		installs := len(p.OS) == 0 || slices.ContainsFunc(p.OS, func(os string) bool { return os == runtime.GOOS || os == "any" || strings.HasPrefix(os, "!") })
-		if installs && (p.HasInstallScript || strings.HasPrefix(p.Resolved, "git")) {
-			return true
-		}
+var (
+	localURL = regexp.MustCompile(`(?i)^(file|link|workspace|portal|[a-z]):`)
+	anyURL   = regexp.MustCompile(`(?i)^(git\+)?[a-z]+:`)
+	archive  = regexp.MustCompile(`(?i)\.(tgz|tar|tar\.gz|tar\.bz2|tbz2?)$`)
+	// notPath is a range, a tag or an override's $name, user/repo on GitHub, or an override's $@scope/name.
+	notPath = regexp.MustCompile(`^(([^./][^/]*)?|[^\s./@:~][^\s/@:]*/[^\s/@:#]+(#.*)?|\$@[^/]+/[^/]+)$`)
+)
+
+// local reports whether one of versions, a value of package.json, may be [a local path].
+//
+// [a local path]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#local-paths
+func local(versions any) bool {
+	switch v := versions.(type) {
+	case string:
+		return localURL.MatchString(v) || !anyURL.MatchString(v) && (archive.MatchString(v) || !notPath.MatchString(v))
+	case map[string]any:
+		return slices.ContainsFunc(slices.Collect(maps.Values(v)), local)
 	}
 	return false
 }
