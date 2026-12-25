@@ -6,10 +6,25 @@ import (
 
 const (
 	ReloadPath       = "/.holon/reload"
+	SyncPath         = "/.holon/sync"
 	OverlayFileEnv   = "HOLON_OVERLAY_FILE"
 	OverlayMediaType = "application/vnd.holon.source-overlay.v0.tar+zstd"
 	PlanFile         = ".holon/plan.json"
+	SyncFile         = ".holon/sync.json"
 )
+
+// Sync is the first entry, at SyncFile, of the overlay posted to SyncPath. The overlay's other entries are the files in
+// which two sources differ, so a save sends what it changed in place of the whole source. The runtime applies them only
+// to the source Base names, and answers 409 Conflict when it holds another, which a reload of the whole source repairs.
+type Sync struct {
+	// Base names the source the runtime must hold: the digest of the overlay it last reloaded, or the Source of the sync
+	// it last applied.
+	Base string `json:"base"`
+	// Source names the source the overlay makes of Base.
+	Source string `json:"source"`
+	// Removed lists the files of Base that Source lacks, as slash-separated paths relative to the source directory.
+	Removed []string `json:"removed,omitempty"`
+}
 
 type Plan struct {
 	Install Install    `json:"install"`
