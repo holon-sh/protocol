@@ -26,6 +26,9 @@ func Dependencies(apps []App) []string {
 		if len(app.Bindings) > 64 || !ValidAppNames(app.Bindings) || slices.Contains(app.Bindings, app.Name) {
 			problems = append(problems, "invalid bindings on "+app.Name)
 		}
+		if !ValidBindingSettings(app.Bindings, app.BindingSettings) {
+			problems = append(problems, "invalid binding settings on "+app.Name)
+		}
 		for _, target := range app.Bindings {
 			dep, ok := byName[target]
 			if !ok {

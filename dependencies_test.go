@@ -21,6 +21,11 @@ func TestDependencies(t *testing.T) {
 	}
 	store := app("store", protocol.BuildRuntime{Binding: true})
 	worker := app("worker", protocol.BuildRuntime{Bindings: []string{"store"}})
+	configured := func(provider, setting string) protocol.App {
+		return app("app", protocol.BuildRuntime{
+			Bindings: []string{"store"}, BindingSettings: map[string]protocol.BindingSettings{provider: {setting: 5}},
+		})
+	}
 	crowd := []protocol.App{app("app", protocol.BuildRuntime{Bindings: numbered("p", 65)})}
 	for _, name := range crowd[0].Bindings {
 		crowd = append(crowd, app(name, protocol.BuildRuntime{Binding: true}))
@@ -36,6 +41,9 @@ func TestDependencies(t *testing.T) {
 		{"binds a missing app", []protocol.App{worker}, false},
 		{"binds an app twice", []protocol.App{store, app("app", protocol.BuildRuntime{Bindings: []string{"store", "store"}})}, false},
 		{"more than 64 bindings", crowd, false},
+		{"settings on a binding", []protocol.App{store, configured("store", "connection_limit")}, true},
+		{"settings on an app it does not bind", []protocol.App{store, configured("cache", "connection_limit")}, false},
+		{"malformed setting name", []protocol.App{store, configured("store", "connection-limit")}, false},
 		{"remote binding", []protocol.App{app("store", protocol.BuildRuntime{Binding: true, Remote: &protocol.Remote{URL: "https://api.example.com"}})}, false},
 		{"mounted binding", []protocol.App{{Name: "store", Mount: "/store", BuildRuntime: protocol.BuildRuntime{Binding: true}}}, false},
 		{"cycle through requires and bindings", []protocol.App{worker, app("store", protocol.BuildRuntime{Binding: true, Requires: []string{"worker"}})}, false},

@@ -111,6 +111,11 @@ func TestChangedApps(t *testing.T) {
 	if got := protocol.ChangedApps(before, app("cache", "queue", "store")); !slices.Equal(got, []string{"app"}) {
 		t.Errorf("adding a binding changed %v, want [app]", got)
 	}
+	limited := app("store", "cache")
+	limited[0].BindingSettings = map[string]protocol.BindingSettings{"store": {"connection_limit": 5}}
+	if got := protocol.ChangedApps(before, limited); !slices.Equal(got, []string{"app"}) {
+		t.Errorf("setting a binding's connection limit changed %v, want [app]", got)
+	}
 	if !slices.Equal(before[0].Bindings, []string{"store", "cache"}) {
 		t.Errorf("ChangedApps reordered its input: %v", before[0].Bindings)
 	}

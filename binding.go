@@ -5,13 +5,37 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
 
 const (
 	ToolBind   = "bind"
 	ToolUnbind = "unbind"
+	// ToolConfigure applies changed BindingSettings to an app that is already bound, without replacing its credentials.
+	// A provider that takes no settings need not have it.
+	ToolConfigure = "configure"
 )
+
+// BindingSettings are the values an app sets on one of its bindings, by the name of the provider's bind and configure
+// parameter that takes each.
+// +kubebuilder:validation:MaxProperties=16
+type BindingSettings map[string]int64
+
+// ValidBindingSettings reports whether settings name only declared bindings and well-formed parameters.
+func ValidBindingSettings(bindings []string, settings map[string]BindingSettings) bool {
+	for provider, values := range settings {
+		if !slices.Contains(bindings, provider) || len(values) > 16 {
+			return false
+		}
+		for name := range values {
+			if len(name) > 64 || !envName.MatchString(name) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 type Binding struct {
 	Env    map[string]string `json:"env,omitempty"`

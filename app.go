@@ -57,6 +57,11 @@ type BuildRuntime struct {
 	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	// +optional
 	Bindings []string `json:"bindings,omitempty"`
+	// BindingSettings are the values the app sets on its bindings, by provider. A provider it leaves out, or a value it
+	// does not set, keeps the provider's default.
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	BindingSettings map[string]BindingSettings `json:"bindingSettings,omitempty"`
 	// +optional
 	Binding bool `json:"binding,omitempty"`
 	// Reach is how far the calls this app makes for a person go: empty, the apps it requires; ReachPerson, any app the
