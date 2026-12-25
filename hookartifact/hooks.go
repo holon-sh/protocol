@@ -134,10 +134,10 @@ func Checksum(r io.Reader) (string, error) {
 }
 
 func Validate(found []protocol.Hook) ([]protocol.Hook, error) {
-	slices.SortFunc(found, func(a, b protocol.Hook) int { return strings.Compare(a.Key(), b.Key()) })
+	slices.SortFunc(found, func(a, b protocol.Hook) int { return strings.Compare(a.Event, b.Event) })
 	for i, h := range found {
-		if i > 0 && found[i-1].Key() == h.Key() {
-			return nil, fmt.Errorf("duplicate lifecycle handler: %s", h.Key())
+		if i > 0 && found[i-1].Event == h.Event {
+			return nil, fmt.Errorf("duplicate lifecycle handler: %s", h.Event)
 		}
 		parsed, err := Parse(h.Path, true)
 		parsed.Checksum = h.Checksum
