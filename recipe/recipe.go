@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,7 +35,8 @@ type Recipe struct {
 	Inputs []string
 	// Open reports that Install reads more of the project than Inputs name: it runs scripts of the project's own, or
 	// installs packages from the project's folders. Only running it tells whether what it produced is current. For a
-	// deployment it also reports that Install may run a script of a package the project depends on.
+	// deployment it also reports that Install may run a script of a package the project depends on, or a build of the
+	// project that may see what a caller adds beside it.
 	Open    bool
 	Install [][]string
 	// Dependencies are the directories Install fills. They change less often than the rest of a project, so a
@@ -172,9 +175,39 @@ func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
 			return slices.Contains([]string{"pyproject.toml", "setup.py", "setup.cfg"}, path.Base(n)) || path.Ext(n) == ".txt" && strings.HasPrefix(path.Base(n), "requirements") ||
 				slices.Contains([]string{"uv.lock", "uv.toml", ".python-version"}, n)
 		}),
-		Open:    bytes.Contains(manifest, []byte("tool.uv.sources")) || bytes.Contains(manifest, []byte("tool.uv.workspace")),
+		Open: bytes.Contains(manifest, []byte("tool.uv.sources")) || bytes.Contains(manifest, []byte("tool.uv.workspace")) ||
+			profile == Deployment && uvBuildLooksAround(string(manifest), files),
 		Install: [][]string{sync}, Dependencies: []string{".venv"}, Start: []string{".venv/bin/python", "-m", "holon.serve"},
 	}, nil
+}
+
+var (
+	uvPackage    = regexp.MustCompile(`\bpackage["']?\s*=\s*true\b`)
+	uvNoPackage  = regexp.MustCompile(`(?m)^\[tool\.uv\][^\[]*^package\s*=\s*false\b`)
+	uvMentioned  = regexp.MustCompile(`\buv\b`)
+	setuptools   = regexp.MustCompile(`(?m)^\[build-system\]\s*^requires\s*=\s*\["setuptools([<>=!~ ][^"@]*)?"\]\s*^build-backend\s*=\s*"setuptools\.build_meta"\s*(^\[|\z)`)
+	listPackages = regexp.MustCompile(`(?m)^\[tool\.setuptools\]\s*^packages\s*=\s*\[[^\[\]#]*\]\s*(^\[|\z)`)
+)
+
+// uvBuildLooksAround reports whether uv [builds the project] in a way that may depend on which folders are beside it. The
+// one build known not to is that of setuptools alone, with a list of [packages] and no other setting, as in a new app.
+// Anything written in another way counts as looking around.
+//
+// [builds the project]: https://docs.astral.sh/uv/concepts/projects/config/#build-systems
+// [packages]: https://setuptools.pypa.io/en/latest/userguide/package_discovery.html
+func uvBuildLooksAround(manifest string, files []string) bool {
+	switch {
+	case !strings.Contains(manifest, "build-system"):
+		return uvPackage.MatchString(manifest)
+	case strings.Contains(manifest, `"""`), strings.Contains(manifest, "'''"): // may quote what the patterns look for
+		return true
+	case uvNoPackage.MatchString(manifest):
+		return false
+	}
+	configured := slices.ContainsFunc([]string{"setup.py", "setup.cfg", "MANIFEST.in", "uv.toml"}, func(n string) bool { return slices.Contains(files, n) })
+	// The two tables name setuptools three times. Once more is another setting or a plugin.
+	return configured || uvMentioned.MatchString(manifest) || strings.Count(manifest, "setuptools") != 3 ||
+		!setuptools.MatchString(manifest) || !listPackages.MatchString(manifest)
 }
 
 // packages are the packages that a package.json, or its copy in a lockfile, asks for.
@@ -321,8 +354,8 @@ func npmRunsScripts(lock []byte, wants packages) bool {
 	}
 	for _, p := range locked.Packages {
 		// npm prepares a package from Git with the package's own scripts, which the lockfile does not mark. It leaves out
-		// a package for other systems, as fsevents is for macOS.
-		installs := len(p.OS) == 0 || slices.ContainsFunc(p.OS, func(os string) bool { return os == "linux" || os == "any" || strings.HasPrefix(os, "!") })
+		// a package for other systems, as fsevents is on Linux. One for other processors counts as installed.
+		installs := len(p.OS) == 0 || slices.ContainsFunc(p.OS, func(os string) bool { return os == runtime.GOOS || os == "any" || strings.HasPrefix(os, "!") })
 		if installs && (p.HasInstallScript || strings.HasPrefix(p.Resolved, "git")) {
 			return true
 		}
