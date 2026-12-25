@@ -30,6 +30,7 @@ func TestRead(t *testing.T) {
 				Inputs: []string{".nvmrc", "package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
 			},
 			deployment: recipe.Recipe{
+				Open:   true,
 				Inputs: []string{".nvmrc", "package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
 			},
 		},
@@ -54,6 +55,7 @@ func TestRead(t *testing.T) {
 				Build: [][]string{{"npm", "run", "build"}}, Start: python,
 			},
 			deployment: recipe.Recipe{
+				Open:    true,
 				Inputs:  []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"},
 				Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{{"rm", "-rf", "node_modules"}}, Start: python,
@@ -70,6 +72,7 @@ func TestRead(t *testing.T) {
 				Hook: hookartifact.Command(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.ts", Runtime: "node"}),
 			},
 			deployment: recipe.Recipe{
+				Open:   true,
 				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}},
 				Dependencies: []string{".venv", "node_modules"}, Build: [][]string{{"npm", "run", "build"}}, Start: python,
 				Hook: hookartifact.Command(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.ts", Runtime: "node"}),
@@ -102,6 +105,7 @@ func TestRead(t *testing.T) {
 				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
 			},
 			deployment: recipe.Recipe{
+				Open:   true,
 				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
 			},
 		},
@@ -120,32 +124,50 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// TestReadOpen is the installs that read more of a project than the files that name its dependencies: they run on
-// every reload, because only running them tells whether what they made is current.
+// TestReadOpen is what makes an install open. For a development pod it is that the install reads more of a project than
+// the files that name its dependencies, so it runs on every save. For a deployment it is also that the install may run a
+// script of a dependency.
 func TestReadOpen(t *testing.T) {
-	for name, files := range map[string]map[string]string{
-		"a script of the project's own": {"package.json": `{"scripts":{"postinstall":"node generate.js"}}`},
-		"a package in a folder":         {"package.json": `{"dependencies":{"greeter":"file:./packages/greeter"}}`},
-		"npm workspaces":                {"package.json": `{"workspaces":["packages/*"]}`},
-		"a pnpm workspace":              {"package.json": "{}", "pnpm-workspace.yaml": ""},
-		"a uv source":                   {"pyproject.toml": "[tool.uv.sources]\ngreeter = { path = \"greeter\" }\n", "uv.lock": ""},
-	} {
-		source := fstest.MapFS{"server.py": {}, "src/server.ts": {}}
-		for file, content := range files {
-			source[file] = &fstest.MapFile{Data: []byte(content)}
-		}
-		if _, python := files["pyproject.toml"]; python {
-			delete(source, "src/server.ts")
-		} else {
-			delete(source, "server.py")
-		}
-		if got, err := recipe.Read(source, recipe.Development); err != nil || !got.Open {
-			t.Errorf("%s: Open = %v, %v", name, got.Open, err)
-		}
+	const neither, deployment, both = 0, 1, 2
+	lock := func(root, packages string) string {
+		return `{"lockfileVersion":3,"packages":{"":` + root + packages + `}}`
 	}
-	closed := fstest.MapFS{"package.json": {Data: []byte(`{"dependencies":{"left-pad":"^1.3.0"}}`)}, "src/server.ts": {}}
-	if got, err := recipe.Read(closed, recipe.Development); err != nil || got.Open {
-		t.Errorf("a project that installs only what its manifest names: Open = %v, %v", got.Open, err)
+	wants := `{"dependencies":{"esbuild":"0.25.0"}}`
+	for name, test := range map[string]struct {
+		files map[string]string
+		open  int
+	}{
+		"a script of the project's own":  {map[string]string{"package.json": `{"scripts":{"postinstall":"node generate.js"}}`}, both},
+		"a script npm runs after others": {map[string]string{"package.json": `{"scripts":{"dependencies":"node generate.js"}}`}, both},
+		"a script only pnpm runs":        {map[string]string{"package.json": `{"scripts":{"pnpm:devPreinstall":"node generate.js"}}`}, both},
+		"an addon of the project's own":  {map[string]string{"package.json": "{}", "binding.gyp": "{}"}, both},
+		"a package in a folder":          {map[string]string{"package.json": `{"dependencies":{"greeter":"file:./packages/greeter"}}`}, both},
+		"npm workspaces":                 {map[string]string{"package.json": `{"workspaces":["packages/*"]}`}, both},
+		"a pnpm workspace":               {map[string]string{"package.json": "{}", "pnpm-workspace.yaml": ""}, both},
+		"a uv source":                    {map[string]string{"pyproject.toml": "[tool.uv.sources]\ngreeter = { path = \"greeter\" }\n", "uv.lock": ""}, both},
+
+		"npm, every package locked":              {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/esbuild":{"resolved":"https://registry.npmjs.org/esbuild"}`)}, neither},
+		"npm, a script on another system":        {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/fsevents":{"hasInstallScript":true,"os":["darwin"]}`)}, neither},
+		"npm, a dependency with a script":        {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/esbuild":{"hasInstallScript":true}`)}, deployment},
+		"npm, a script on all systems but one":   {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/esbuild":{"hasInstallScript":true,"os":["!win32"]}`)}, deployment},
+		"npm, a script the shrinkwrap names":     {map[string]string{"package.json": wants, "npm-shrinkwrap.json": lock(wants, `,"node_modules/esbuild":{"hasInstallScript":true}`), "package-lock.json": lock(wants, "")}, deployment},
+		"npm, a package from Git":                {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/esbuild":{"resolved":"git+ssh://git@github.com/evanw/esbuild.git#0"}`)}, deployment},
+		"npm, a lockfile older than the project": {map[string]string{"package.json": wants, "package-lock.json": lock(`{"dependencies":{"ms":"2.1.3"}}`, "")}, deployment},
+		"npm, a lockfile that marks no scripts":  {map[string]string{"package.json": wants, "package-lock.json": `{"lockfileVersion":1,"dependencies":{"esbuild":{"version":"0.25.0"}}}`}, deployment},
+		"npm, no lockfile":                       {map[string]string{"package.json": wants}, deployment},
+
+		"pnpm, every package locked":        {map[string]string{"package.json": `{"packageManager":"pnpm@10.34.9"}`, "pnpm-lock.yaml": ""}, neither},
+		"pnpm, a setting in package.json":   {map[string]string{"package.json": `{"pnpm":{"onlyBuiltDependencies":["esbuild"]}}`, "pnpm-lock.yaml": ""}, deployment},
+		"pnpm, a setting in .npmrc":         {map[string]string{"package.json": "{}", "pnpm-lock.yaml": "", ".npmrc": "dangerously-allow-all-builds=true\n"}, deployment},
+		"pnpm, code that changes packages":  {map[string]string{"package.json": "{}", "pnpm-lock.yaml": "", ".pnpmfile.cjs": ""}, deployment},
+		"pnpm, a version that runs scripts": {map[string]string{"package.json": `{"packageManager":"pnpm@9.15.9"}`, "pnpm-lock.yaml": ""}, deployment},
+		"pnpm, no lockfile":                 {map[string]string{"package.json": `{"packageManager":"pnpm@10.34.9"}`}, deployment},
+	} {
+		for profile, want := range map[recipe.Profile]bool{recipe.Development: test.open == both, recipe.Deployment: test.open != neither} {
+			if got, err := recipe.Project(sourceOf(test.files), profile); err != nil || got.Open != want {
+				t.Errorf("%s, profile %d: Open = %v, %v; want %v", name, profile, got.Open, err, want)
+			}
+		}
 	}
 }
 

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/holon-sh/protocol"
@@ -30,7 +32,8 @@ type Recipe struct {
 	// Inputs are the files whose bytes decide what Install produces.
 	Inputs []string
 	// Open reports that Install reads more of the project than Inputs name: it runs scripts of the project's own, or
-	// installs packages from the project's folders. Only running it tells whether what it produced is current.
+	// installs packages from the project's folders. Only running it tells whether what it produced is current. For a
+	// deployment it also reports that Install may run a script of a package the project depends on.
 	Open    bool
 	Install [][]string
 	// Dependencies are the directories Install fills. They change less often than the rest of a project, so a
@@ -49,6 +52,11 @@ type Recipe struct {
 	// Hook is the app's pre-deploy hook, if it has one.
 	Hook []string
 }
+
+// Generated are the directories that the CLI adds to a source overlay: its tooling with what it read from the app, the
+// clients of a TypeScript server and of a page, and those of a Go server, or of a Python server in holon/apps. What they
+// hold is no part of the project, and none of it is one of a recipe's Inputs.
+var Generated = []string{".holon", "generated/holon-sh", "generated/holon-ui", "holon"}
 
 var entries = []string{"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go"}
 
@@ -169,6 +177,11 @@ func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
 	}, nil
 }
 
+// packages are the packages that a package.json, or its copy in a lockfile, asks for.
+type packages struct {
+	Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]string
+}
+
 func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	if other := keep([]string{"bun.lock", "bun.lockb", ".bun-version", "yarn.lock"}, func(n string) bool { return slices.Contains(files, n) }); len(other) > 0 {
 		return Recipe{}, fmt.Errorf("found %s: Node.js projects install with npm or pnpm", other[0])
@@ -178,12 +191,13 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		return Recipe{}, err
 	}
 	var manifest struct {
-		PackageManager                                      string            `json:"packageManager"`
-		Engines                                             map[string]string `json:"engines"`
-		Scripts                                             map[string]string `json:"scripts"`
-		Workspaces                                          json.RawMessage   `json:"workspaces"`
-		Dependencies, DevDependencies, OptionalDependencies map[string]string
-		DevEngines                                          struct {
+		packages
+		PackageManager string            `json:"packageManager"`
+		Engines        map[string]string `json:"engines"`
+		Scripts        map[string]string `json:"scripts"`
+		Workspaces     json.RawMessage   `json:"workspaces"`
+		PNPM           json.RawMessage   `json:"pnpm"`
+		DevEngines     struct {
 			PackageManager json.RawMessage `json:"packageManager"`
 		} `json:"devEngines"`
 	}
@@ -236,7 +250,8 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	if manifest.Scripts["build"] != "" {
 		r.Build = [][]string{{manager, "run", "build"}}
 	}
-	// npm and pnpm run [these scripts] of the project on every install, and install a [local path] as it is then.
+	// npm and pnpm run [these scripts] of the project on an install, compile its binding.gyp if it has one, and install
+	// a [local path] as it is then.
 	//
 	// [these scripts]: https://docs.npmjs.com/cli/v11/using-npm/scripts#npm-install
 	// [local path]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#local-paths
@@ -248,17 +263,71 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		}
 		return false
 	}
-	r.Open = len(manifest.Workspaces) != 0 || slices.Contains(files, "pnpm-workspace.yaml") ||
+	scripts := []string{
+		"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
+		"predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall",
+	}
+	r.Open = len(manifest.Workspaces) != 0 || slices.Contains(files, "pnpm-workspace.yaml") || slices.Contains(files, "binding.gyp") ||
 		local(manifest.Dependencies) || local(manifest.DevDependencies) || local(manifest.OptionalDependencies) ||
-		slices.ContainsFunc([]string{"preinstall", "install", "postinstall", "prepare"}, func(script string) bool { return manifest.Scripts[script] != "" })
-	if profile == Deployment && manager == "pnpm" {
-		// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
-		r.Prune = [][]string{{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}}
-		if slices.Contains(files, "pnpm-lock.yaml") {
-			r.Install = [][]string{{"pnpm", "install", "--frozen-lockfile"}}
+		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" })
+	if profile == Development {
+		return r, nil
+	}
+	if manager == "npm" {
+		// npm reads the shrinkwrap if a project has both.
+		lock, err := fs.ReadFile(source, "npm-shrinkwrap.json")
+		if err != nil {
+			lock, _ = fs.ReadFile(source, "package-lock.json")
+		}
+		r.Open = r.Open || npmRunsScripts(lock, manifest.packages)
+		return r, nil
+	}
+	// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
+	r.Prune = [][]string{{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}}
+	locked := slices.Contains(files, "pnpm-lock.yaml")
+	if locked {
+		r.Install = [][]string{{"pnpm", "install", "--frozen-lockfile"}}
+	}
+	// Since version 10, pnpm runs a dependency's script only if [a setting] allows it. package.json and .npmrc hold
+	// settings, and pnpm runs as the version that packageManager names.
+	//
+	// [a setting]: https://pnpm.io/10.x/settings#build-settings
+	_, version, pinned := strings.Cut(manifest.PackageManager, "@")
+	major, _, _ := strings.Cut(version, ".")
+	number, _ := strconv.Atoi(major)
+	r.Open = r.Open || !locked || len(manifest.PNPM) != 0 || pinned && number < 10 ||
+		slices.ContainsFunc([]string{".npmrc", ".pnpmfile.cjs"}, func(n string) bool { return slices.Contains(files, n) })
+	return r, nil
+}
+
+// npmRunsScripts reports whether npm may run a script of a package it installs from lock for a project that wants these
+// packages. No lockfile, or one that names other packages than the project wants, does not say what npm installs.
+func npmRunsScripts(lock []byte, wants packages) bool {
+	var locked struct {
+		Packages map[string]struct {
+			packages
+			HasInstallScript bool
+			Resolved         string
+			OS               []string
 		}
 	}
-	return r, nil
+	if err := json.Unmarshal(lock, &locked); err != nil {
+		return true
+	}
+	has := locked.Packages[""]
+	if !maps.Equal(has.Dependencies, wants.Dependencies) || !maps.Equal(has.DevDependencies, wants.DevDependencies) ||
+		!maps.Equal(has.OptionalDependencies, wants.OptionalDependencies) || !maps.Equal(has.PeerDependencies, wants.PeerDependencies) {
+		return true
+	}
+	for _, p := range locked.Packages {
+		// npm prepares a package from Git with the package's own scripts, which the lockfile does not mark. It leaves out
+		// a package for other systems, as fsevents is for macOS.
+		installs := len(p.OS) == 0 || slices.ContainsFunc(p.OS, func(os string) bool { return os == "linux" || os == "any" || strings.HasPrefix(os, "!") })
+		if installs && (p.HasInstallScript || strings.HasPrefix(p.Resolved, "git")) {
+			return true
+		}
+	}
+	return false
 }
 
 func keep(names []string, wanted func(string) bool) []string {
