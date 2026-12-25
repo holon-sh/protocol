@@ -8,18 +8,19 @@ const (
 	ReloadPath       = "/.holon/reload"
 	OverlayFileEnv   = "HOLON_OVERLAY_FILE"
 	OverlayMediaType = "application/vnd.holon.source-overlay.v0.tar+zstd"
-	PlanFile         = ".holon/plan.json"
+	// RegistryTokenHeader carries the registry token of one reload or build: the pod reads the overlay with it and
+	// writes what the request makes, and keeps it no longer than the request.
+	RegistryTokenHeader = "X-Holon-Registry-Token"
+	// PageAnnotation marks the manifest of a save whose page the pod builds.
+	PageAnnotation = "sh.holon.source.page"
 )
 
-type Plan struct {
-	Install Install    `json:"install"`
-	Prepare [][]string `json:"prepare,omitempty"`
-	Start   []string   `json:"start"`
-}
-
-type Install struct {
-	Inputs   string     `json:"inputs"`
-	Commands [][]string `json:"commands,omitempty"`
+// Reload names the overlay a pod runs, the digest of a blob in the app's repository, and the optional steps of the
+// app's recipe that this save asks for.
+type Reload struct {
+	Source string `json:"source"`
+	Page   bool   `json:"page,omitempty"`
+	Hook   bool   `json:"hook,omitempty"`
 }
 
 type ReloadReply struct {
@@ -27,6 +28,8 @@ type ReloadReply struct {
 	Output string `json:"output,omitempty"`
 }
 
+// OverlayRecord says where the platform keeps the app's overlays, and under which tag the pod records the one it
+// runs. Its token reads; only a request's token writes.
 type OverlayRecord struct {
 	Registry   string `json:"registry"`
 	Repository string `json:"repository"`
