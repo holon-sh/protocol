@@ -47,6 +47,42 @@ func TestRead(t *testing.T) {
 			},
 		},
 		{
+			name:  "a page that holon-ui builds, which a development pod can serve instead",
+			files: map[string]string{"package.json": page, "src/server.ts": "", "vite.config.ts": "import { holon } from \"holon-ui/vite\";\n", "ui/index.html": ""},
+			development: recipe.Recipe{
+				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Serve: []string{"node_modules/.bin/holon-ui-dev"}, Page: []string{"ui", "generated/holon-ui", "vite.config.ts"}, Start: node,
+			},
+			deployment: recipe.Recipe{
+				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Start: node,
+			},
+		},
+		{
+			name:  "a page that something else builds",
+			files: map[string]string{"package.json": page, "src/server.ts": "", "vite.config.js": "export default {};\n"},
+			development: recipe.Recipe{
+				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Start: node,
+			},
+			deployment: recipe.Recipe{
+				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Start: node,
+			},
+		},
+		{
+			name:  "uv with a page that holon-ui builds",
+			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
+			development: recipe.Recipe{
+				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Serve: []string{"node_modules/.bin/holon-ui-dev"}, Page: []string{"ui", "generated/holon-ui", "vite.config.mts"}, Start: python,
+			},
+			deployment: recipe.Recipe{
+				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{{"rm", "-rf", "node_modules"}}, Start: python,
+			},
+		},
+		{
 			name:  "uv with a page, whose tooling a deployment prunes",
 			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, ".python-version": "3.13\n", "requirements-dev.txt": ""},
 			development: recipe.Recipe{

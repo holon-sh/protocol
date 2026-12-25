@@ -41,6 +41,11 @@ type Recipe struct {
 	Dependencies []string
 	// Build builds the app's page.
 	Build [][]string
+	// Serve serves the app's page from its development server while the app is developed, in place of Build. The
+	// command is there only once Install has run, and only if the holon-ui that the project installs has one.
+	Serve []string
+	// Page are the files and directories that only the page is made from. An app runs on through a change to them.
+	Page []string
 	// Compile builds the server of an app that starts from a binary. It runs on every reload and every build, after
 	// Build, because a server may embed the page.
 	Compile [][]string
@@ -148,6 +153,7 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 		}
 		r.Inputs, r.Open, r.Install = append(r.Inputs, page.Inputs...), r.Open || page.Open, append(r.Install, page.Install...)
 		r.Dependencies, r.Build, r.Prune = append(r.Dependencies, page.Dependencies...), page.Build, page.Prune
+		r.Serve, r.Page = page.Serve, page.Page
 	}
 	if i := slices.IndexFunc(hooks, func(h protocol.Hook) bool { return h.Event == "pre-deploy" }); i >= 0 {
 		r.Hook = hookartifact.Command(hooks[i])
@@ -250,6 +256,14 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	}
 	if manifest.Scripts["build"] != "" {
 		r.Build = [][]string{{manager, "run", "build"}}
+		// holon-ui's Vite plugin builds the page from ui, with the client the CLI generates for it.
+		configs := keep(files, func(n string) bool { return strings.HasPrefix(n, "vite.config.") })
+		if profile == Development && slices.ContainsFunc(configs, func(n string) bool {
+			config, _ := fs.ReadFile(source, n)
+			return bytes.Contains(config, []byte("holon-ui/vite"))
+		}) {
+			r.Serve, r.Page = []string{"node_modules/.bin/holon-ui-dev"}, append([]string{"ui", "generated/holon-ui"}, configs...)
+		}
 	}
 	// npm and pnpm run [these scripts] of the project on an install and compile its binding.gyp if it has one, and pnpm runs
 	// its .pnpmfile.
