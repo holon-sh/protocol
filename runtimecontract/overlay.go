@@ -13,23 +13,7 @@ const (
 	RegistryTokenHeader = "X-Holon-Registry-Token"
 	// PageAnnotation marks the manifest of a save whose page the pod builds.
 	PageAnnotation = "sh.holon.source.page"
-
-	// Deprecated: the pod reads its plan from the source with package recipe.
-	PlanFile = ".holon/plan.json"
 )
-
-// Deprecated: the pod reads its plan from the source with package recipe.
-type Plan struct {
-	Install Install    `json:"install"`
-	Prepare [][]string `json:"prepare,omitempty"`
-	Start   []string   `json:"start"`
-}
-
-// Deprecated: the pod reads its plan from the source with package recipe.
-type Install struct {
-	Inputs   string     `json:"inputs"`
-	Commands [][]string `json:"commands,omitempty"`
-}
 
 // Reload names the overlay a pod runs, the digest of a blob in the app's repository, and the optional steps of the
 // app's recipe that this save asks for.
