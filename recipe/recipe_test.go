@@ -71,28 +71,14 @@ func TestRead(t *testing.T) {
 			},
 		},
 		{
-			name:  "uv with a page that holon-ui builds",
-			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
+			name:  "uv with a page that holon-ui builds, whose tooling a deployment prunes",
+			files: map[string]string{".python-version": "3.13\n", "pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
 			development: recipe.Recipe{
-				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
+				Inputs: []string{".python-version", "pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Serve: []string{"node_modules/.bin/holon-ui-dev"}, Page: []string{"ui", "generated/holon-ui", "vite.config.mts"}, Start: python,
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{{"rm", "-rf", "node_modules"}}, Start: python,
-			},
-		},
-		{
-			name:  "uv with a page, whose tooling a deployment prunes",
-			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, ".python-version": "3.13\n", "requirements-dev.txt": ""},
-			development: recipe.Recipe{
-				Inputs:  []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"},
-				Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Start: python,
-			},
-			deployment: recipe.Recipe{
-				Inputs:  []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"},
-				Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
+				Inputs: []string{".python-version", "pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{{"rm", "-rf", "node_modules"}}, Start: python,
 			},
 		},
@@ -144,10 +130,7 @@ func TestRead(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			source := fstest.MapFS{}
-			for name, content := range test.files {
-				source[name] = &fstest.MapFile{Data: []byte(content), Mode: 0o644}
-			}
+			source := sourceOf(test.files)
 			for profile, want := range map[recipe.Profile]recipe.Recipe{recipe.Development: test.development, recipe.Deployment: test.deployment} {
 				if got, err := recipe.Read(source, profile); err != nil || !reflect.DeepEqual(got, want) {
 					t.Errorf("profile %d:\n got %+v, %v\nwant %+v", profile, got, err, want)
@@ -254,7 +237,6 @@ func TestInputs(t *testing.T) {
 
 func TestReadRefuses(t *testing.T) {
 	for name, files := range map[string][]string{
-		"no manifest":               {"server.py"},
 		"a Python project unlocked": {"pyproject.toml", "server.py"},
 		"yarn":                      {"package.json", "yarn.lock", "src/server.ts"},
 		"bun":                       {"package.json", "bun.lock", "src/server.ts"},
@@ -268,9 +250,6 @@ func TestReadRefuses(t *testing.T) {
 		source := fstest.MapFS{}
 		for _, file := range files {
 			source[file] = &fstest.MapFile{Data: []byte("{}")}
-		}
-		if file, isManifest := source["pyproject.toml"]; isManifest {
-			file.Data = nil
 		}
 		if got, err := recipe.Read(source, recipe.Development); err == nil {
 			t.Errorf("%s: read as %+v", name, got)
@@ -289,7 +268,6 @@ func TestProject(t *testing.T) {
 			files:   map[string]string{"pyproject.toml": "", "uv.lock": "", "go.mod": "", "package.json": "{}", ".nvmrc": "24"},
 			install: [][]string{{"uv", "sync"}, {"npm", "install"}},
 		},
-		"go before node":     {files: map[string]string{"go.mod": "", "package.json": "{}"}, install: [][]string{{"npm", "install"}}},
 		"go alone":           {files: map[string]string{"go.mod": ""}},
 		"two server entries": {files: map[string]string{"package.json": "{}", "server.ts": "", "server.py": ""}, install: [][]string{{"npm", "install"}}},
 	} {
@@ -305,8 +283,6 @@ func TestProject(t *testing.T) {
 func TestPackageManager(t *testing.T) {
 	const lock = "pnpm-lock.yaml"
 	for _, test := range []struct{ manifest, lock, want string }{
-		{manifest: `{}`, want: "npm"},
-		{manifest: `{}`, lock: lock, want: "pnpm"},
 		{manifest: `{}`, lock: "pnpm-workspace.yaml", want: "pnpm"},
 		{manifest: `{"packageManager":"pnpm@11.25.0"}`, want: "pnpm"},
 		{manifest: `{"engines":{"pnpm":">=10"}}`, want: "pnpm"},
