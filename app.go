@@ -228,10 +228,6 @@ type Hook struct {
 	Checksum string `json:"checksum"`
 }
 
-func (h Hook) Key() string {
-	return h.Event
-}
-
 type Artifact struct {
 	Architecture string `json:"architecture"`
 	WorkingDir   string `json:"workingDir"`
