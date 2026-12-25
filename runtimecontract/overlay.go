@@ -15,23 +15,7 @@ const (
 	PageAnnotation = "sh.holon.source.page"
 	// MountAnnotation holds the Mount of the save that a manifest records.
 	MountAnnotation = "sh.holon.source.mount"
-
-	// Deprecated: the pod reads its plan from the source with package recipe.
-	PlanFile = ".holon/plan.json"
 )
-
-// Deprecated: the pod reads its plan from the source with package recipe.
-type Plan struct {
-	Install Install    `json:"install"`
-	Prepare [][]string `json:"prepare,omitempty"`
-	Start   []string   `json:"start"`
-}
-
-// Deprecated: the pod reads its plan from the source with package recipe.
-type Install struct {
-	Inputs   string     `json:"inputs"`
-	Commands [][]string `json:"commands,omitempty"`
-}
 
 // WhiteoutPrefix begins the name of an entry that removes a file from the overlay below it, as in an [image layer]:
 // the entry docs/.wh.old.md of an overlay that lies over a Base removes docs/old.md, and all below it.
