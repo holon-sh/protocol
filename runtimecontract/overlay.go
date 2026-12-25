@@ -30,6 +30,19 @@ type Plan struct {
 	Install Install    `json:"install"`
 	Prepare [][]string `json:"prepare,omitempty"`
 	Start   []string   `json:"start"`
+	Page    *Page      `json:"page,omitempty"`
+}
+
+// Page is the development server of an app's page. A plan with one has the runtime serve the page from it, where a plan
+// without one builds the page in Prepare for the app to serve.
+type Page struct {
+	// Serve starts the server in the source directory. The runtime gives it a loopback HOST and PORT to serve the page on.
+	Serve []string `json:"serve"`
+	// Mount is the path the platform serves the page at, such as "/chat/".
+	Mount string `json:"mount"`
+	// Paths are the files and directories that only the page reads, as slash-separated paths relative to the source
+	// directory. A sync that changes nothing outside them leaves the app running.
+	Paths []string `json:"paths,omitempty"`
 }
 
 type Install struct {
