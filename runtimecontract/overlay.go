@@ -13,6 +13,8 @@ const (
 	RegistryTokenHeader = "X-Holon-Registry-Token"
 	// PageAnnotation marks the manifest of a save whose page the pod builds.
 	PageAnnotation = "sh.holon.source.page"
+	// MountAnnotation holds the Mount of the save that a manifest records.
+	MountAnnotation = "sh.holon.source.mount"
 
 	// Deprecated: the pod reads its plan from the source with package recipe.
 	PlanFile = ".holon/plan.json"
@@ -37,6 +39,9 @@ type Reload struct {
 	Source string `json:"source"`
 	Page   bool   `json:"page,omitempty"`
 	Hook   bool   `json:"hook,omitempty"`
+	// Mount is the path at which browsers load the app's page, such as "/chat/". With Page, it asks a pod whose
+	// recipe can serve the page to serve it there from the project's development server, and not to build it.
+	Mount string `json:"mount,omitempty"`
 }
 
 type ReloadReply struct {
