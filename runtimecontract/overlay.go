@@ -47,8 +47,8 @@ type Reload struct {
 	// files that are new or changed, and a whiteout for each one that is gone. A save of a large source sends that
 	// much instead of all of it, and a pod that keeps Base need not fetch it again.
 	Base string `json:"base,omitempty"`
-	Page   bool   `json:"page,omitempty"`
-	Hook   bool   `json:"hook,omitempty"`
+	Page bool   `json:"page,omitempty"`
+	Hook bool   `json:"hook,omitempty"`
 	// Mount is the path at which browsers load the app's page, such as "/chat/". With Page, it asks a pod whose
 	// recipe can serve the page to serve it there from the project's development server, and not to build it.
 	Mount string `json:"mount,omitempty"`
