@@ -22,6 +22,11 @@ const (
 // +kubebuilder:validation:MaxProperties=16
 type BindingSettings map[string]int64
 
+func (s *BindingSettings) UnmarshalJSON(data []byte) error {
+	type plain BindingSettings
+	return DecodeJSONNonNull(data, (*plain)(s))
+}
+
 // ValidBindingSettings reports whether settings name only declared bindings and well-formed parameters.
 func ValidBindingSettings(bindings []string, settings map[string]BindingSettings) bool {
 	for provider, values := range settings {

@@ -120,3 +120,14 @@ func TestChangedApps(t *testing.T) {
 		t.Errorf("ChangedApps reordered its input: %v", before[0].Bindings)
 	}
 }
+
+func TestBindingSettingsRejectNull(t *testing.T) {
+	for input, valid := range map[string]bool{
+		`{}`: true, `{"connection_limit":0}`: true, `{"connection_limit":null}`: false, `{"connection_limit":"5"}`: false, `null`: false,
+	} {
+		var settings protocol.BindingSettings
+		if err := protocol.DecodeJSONStrict([]byte(input), &settings); (err == nil) != valid {
+			t.Errorf("decode %s = %v, %v; want valid=%t", input, settings, err, valid)
+		}
+	}
+}
