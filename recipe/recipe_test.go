@@ -144,7 +144,7 @@ func TestReadOpen(t *testing.T) {
 	const (
 		project = "[project]\nname = \"orders\"\nversion = \"0.1.0\"\n\n"
 		build   = "[build-system]\nrequires = [\"setuptools>=77\"]\nbuild-backend = \"setuptools.build_meta\"\n\n"
-		list    = "[tool.setuptools]\npackages = [\n  \"orders\",\n]\n"
+		list    = "[tool.setuptools]\npackages = [\n  \"orders\",\n  \"holonic\",\n]\n"
 	)
 	type row struct {
 		files map[string]string
@@ -206,6 +206,11 @@ func TestReadOpen(t *testing.T) {
 	}
 	for _, file := range []string{"setup.py", "setup.cfg", "MANIFEST.in", "uv.toml"} {
 		rows["uv, listed packages and "+file] = row{python(build+list, file), deployment}
+	}
+	for _, dir := range recipe.Generated {
+		for _, name := range []string{dir, strings.ReplaceAll(dir, "/", ".") + ".apps"} {
+			rows["uv, the listed package "+name] = row{python(build + "[tool.setuptools]\npackages = [\"orders\", \"" + name + "\"]\n"), deployment}
+		}
 	}
 	for name, test := range rows {
 		for profile, want := range map[recipe.Profile]bool{recipe.Development: test.open == both, recipe.Deployment: test.open != neither} {

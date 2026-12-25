@@ -186,12 +186,12 @@ var (
 	uvNoPackage  = regexp.MustCompile(`(?m)^\[tool\.uv\][^\[]*^package\s*=\s*false\b`)
 	uvMentioned  = regexp.MustCompile(`\buv\b`)
 	setuptools   = regexp.MustCompile(`(?m)^\[build-system\]\s*^requires\s*=\s*\["setuptools([<>=!~ ][^"@]*)?"\]\s*^build-backend\s*=\s*"setuptools\.build_meta"\s*(^\[|\z)`)
-	listPackages = regexp.MustCompile(`(?m)^\[tool\.setuptools\]\s*^packages\s*=\s*\[[^\[\]#]*\]\s*(^\[|\z)`)
+	listPackages = regexp.MustCompile(`(?m)^\[tool\.setuptools\]\s*^packages\s*=\s*\[([^\[\]#\\]*)\]\s*(^\[|\z)`)
 )
 
 // uvBuildLooksAround reports whether uv [builds the project] in a way that may depend on which folders are beside it. The
-// one build known not to is that of setuptools alone, with a list of [packages] and no other setting, as in a new app.
-// Anything written in another way counts as looking around.
+// one build known not to is that of setuptools alone, with a list of [packages] that names none of Generated and no other
+// setting, as in a new app. Anything written in another way counts as looking around.
 //
 // [builds the project]: https://docs.astral.sh/uv/concepts/projects/config/#build-systems
 // [packages]: https://setuptools.pypa.io/en/latest/userguide/package_discovery.html
@@ -204,10 +204,18 @@ func uvBuildLooksAround(manifest string, files []string) bool {
 	case uvNoPackage.MatchString(manifest):
 		return false
 	}
+	listed := listPackages.FindStringSubmatch(manifest)
+	if listed == nil {
+		return true
+	}
+	names := strings.FieldsFunc(strings.ReplaceAll(listed[1], "/", "."), func(r rune) bool { return strings.ContainsRune("\"', \t\r\n", r) })
+	generated := slices.ContainsFunc(Generated, func(dir string) bool {
+		dir = strings.ReplaceAll(dir, "/", ".")
+		return slices.ContainsFunc(names, func(name string) bool { return name == dir || strings.HasPrefix(name, dir+".") })
+	})
 	configured := slices.ContainsFunc([]string{"setup.py", "setup.cfg", "MANIFEST.in", "uv.toml"}, func(n string) bool { return slices.Contains(files, n) })
 	// The two tables name setuptools three times. Once more is another setting or a plugin.
-	return configured || uvMentioned.MatchString(manifest) || strings.Count(manifest, "setuptools") != 3 ||
-		!setuptools.MatchString(manifest) || !listPackages.MatchString(manifest)
+	return generated || configured || uvMentioned.MatchString(manifest) || strings.Count(manifest, "setuptools") != 3 || !setuptools.MatchString(manifest)
 }
 
 // packages are the packages that a package.json, or its copy in a lockfile, asks for.
