@@ -2,6 +2,7 @@ package recipe_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -126,13 +127,25 @@ func TestRead(t *testing.T) {
 
 // TestReadOpen is what makes an install open. For a development pod it is that the install reads more of a project than
 // the files that name its dependencies, so it runs on every save. For a deployment it is also that the install may run a
-// script of a dependency.
+// script of a dependency, or a build that may see what a caller adds beside the project.
 func TestReadOpen(t *testing.T) {
 	const neither, deployment, both = 0, 1, 2
 	lock := func(root, packages string) string {
 		return `{"lockfileVersion":3,"packages":{"":` + root + packages + `}}`
 	}
 	wants := `{"dependencies":{"esbuild":"0.25.0"}}`
+	python := func(manifest string, others ...string) map[string]string {
+		files := map[string]string{"pyproject.toml": manifest, "uv.lock": ""}
+		for _, other := range others {
+			files[other] = ""
+		}
+		return files
+	}
+	const (
+		project = "[project]\nname = \"orders\"\nversion = \"0.1.0\"\n\n"
+		build   = "[build-system]\nrequires = [\"setuptools>=77\"]\nbuild-backend = \"setuptools.build_meta\"\n\n"
+		list    = "[tool.setuptools]\npackages = [\n  \"orders\",\n]\n"
+	)
 	for name, test := range map[string]struct {
 		files map[string]string
 		open  int
@@ -146,8 +159,25 @@ func TestReadOpen(t *testing.T) {
 		"a pnpm workspace":               {map[string]string{"package.json": "{}", "pnpm-workspace.yaml": ""}, both},
 		"a uv source":                    {map[string]string{"pyproject.toml": "[tool.uv.sources]\ngreeter = { path = \"greeter\" }\n", "uv.lock": ""}, both},
 
+		"uv, no build":                          {python(project), neither},
+		"uv, a build turned off":                {python(build + project + "[tool.setuptools.packages.find]\n\n[tool.uv]\npackage = false\n"), neither},
+		"uv, a new app":                         {python(build + project + "[tool.setuptools]\npackages = []\n"), neither},
+		"uv, listed packages":                   {python(build + list + project), neither},
+		"uv, a build turned on":                 {python(project + "[tool.uv]\npackage = true\n"), deployment},
+		"uv, a build turned off in a text":      {python(build + project + "description = \"\"\"\n[tool.uv]\npackage = false\n\"\"\"\n"), deployment},
+		"uv, packages found by a pattern":       {python(build + project + "[tool.setuptools.packages.find]\nwhere = [\".\"]\n"), deployment},
+		"uv, packages found with no setting":    {python(build + project), deployment},
+		"uv, listed packages and data patterns": {python(build + list + "\n[tool.setuptools.package-data]\norders = [\"*\"]\n"), deployment},
+		"uv, listed packages and a setting":     {python(build + list + "zip-safe = false\n"), deployment},
+		"uv, listed packages and MANIFEST.in":   {python(build+list, "MANIFEST.in"), deployment},
+		"uv, listed packages and setup.py":      {python(build+list, "setup.py"), deployment},
+		"uv, a setuptools plugin":               {python(strings.ReplaceAll(build, `77"`, `77", "setuptools-scm"`) + list), deployment},
+		"uv, a plugin of another name":          {python(strings.ReplaceAll(build, `77"`, `77", "cffi"`) + list), deployment},
+		"uv, a setting for its builds":          {python(build + list + "\n[tool.uv]\nno-build-isolation = true\n"), deployment},
+		"uv, another backend":                   {python("[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n" + project), deployment},
+
 		"npm, every package locked":              {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/esbuild":{"resolved":"https://registry.npmjs.org/esbuild"}`)}, neither},
-		"npm, a script on another system":        {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/fsevents":{"hasInstallScript":true,"os":["darwin"]}`)}, neither},
+		"npm, a script on another system":        {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/fsevents":{"hasInstallScript":true,"os":["aix"]}`)}, neither},
 		"npm, a dependency with a script":        {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/esbuild":{"hasInstallScript":true}`)}, deployment},
 		"npm, a script on all systems but one":   {map[string]string{"package.json": wants, "package-lock.json": lock(wants, `,"node_modules/esbuild":{"hasInstallScript":true,"os":["!win32"]}`)}, deployment},
 		"npm, a script the shrinkwrap names":     {map[string]string{"package.json": wants, "npm-shrinkwrap.json": lock(wants, `,"node_modules/esbuild":{"hasInstallScript":true}`), "package-lock.json": lock(wants, "")}, deployment},
