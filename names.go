@@ -32,7 +32,7 @@ const PlatformPaths = `/connections
 
 func ReservedAppNames() []string {
 	names := []string{"api", "default", "auth"}
-	for _, path := range strings.Fields(PlatformPaths) {
+	for _, path := range platformPaths {
 		names = append(names, strings.TrimPrefix(path, "/"))
 	}
 	return names
