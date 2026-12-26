@@ -22,12 +22,12 @@ func BindingIdentifier(app, session string) (string, error) {
 	if !ValidAppName(app) {
 		return "", fmt.Errorf("invalid binding app %q", app)
 	}
-	if session != ProductionName && !ValidSessionName(session) {
-		return "", fmt.Errorf("invalid binding session %q", session)
-	}
 	slug := strings.ReplaceAll(app, "-", "_")
 	if session == ProductionName {
 		return "app_" + slug, nil
+	}
+	if !ValidSessionName(session) {
+		return "", fmt.Errorf("invalid binding session %q", session)
 	}
 	sum := sha256.Sum256([]byte(session + "/" + app))
 	sessSlug := strings.ReplaceAll(session, "-", "_")
