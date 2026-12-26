@@ -30,7 +30,7 @@ const registryHost = `(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9
 var (
 	digestPattern     = regexp.MustCompile(`^` + sha256Digest + `$`)
 	repositoryPattern = regexp.MustCompile(`^` + repositoryName + `$`)
-	imagePattern      = regexp.MustCompile(`^(?:(` + registryHost + `)/)?(` + repositoryName + `)(?::` + tag + `)?(?:@(` + sha256Digest + `))?$`)
+	imagePattern      = regexp.MustCompile(`^(?:(` + registryHost + `)/)?(` + repositoryName + `)(?::` + tag + `)?(?:@` + sha256Digest + `)?$`)
 )
 
 func ValidDigest(value string) bool {
@@ -42,34 +42,28 @@ func ValidRepository(value string) bool {
 }
 
 func ValidImageRepositoryPrefix(prefix string) bool {
-	if prefix == "" {
-		return true
-	}
-	host, repository, _ := strings.Cut(prefix, "/")
-	domain, path, _, ok := parseImage(prefix + "/holon-validation")
-	return ok && domain == host && path == repository+"/holon-validation"
+	return prefix == "" || strings.Contains(prefix, "/") && validImage(prefix+"/holon-validation")
 }
 
 func IsValidDigestImage(image string) bool {
-	_, _, digest, ok := parseImage(image)
-	return ok && digest != ""
+	return strings.Contains(image, "@") && validImage(image)
 }
 
-func parseImage(image string) (domain, path, digest string, ok bool) {
+func validImage(image string) bool {
 	match := imagePattern.FindStringSubmatch(image)
 	if match == nil || len(match[2]) > 255 {
-		return "", "", "", false
+		return false
 	}
-	domain, path, digest = match[1], match[2], match[3]
+	domain, path := match[1], match[2]
 	switch domain {
 	case "localhost":
-		return domain, path, digest, true
+		return true
 	case "docker.io":
-		return domain, path, digest, strings.Contains(path, "/")
+		return strings.Contains(path, "/")
 	case "", "index.docker.io":
-		return domain, path, digest, false
+		return false
 	}
-	return domain, path, digest, strings.ContainsAny(domain, ".:") || strings.ToLower(domain) != domain
+	return strings.ContainsAny(domain, ".:") || strings.ToLower(domain) != domain
 }
 
 func ValidBuildArchitectures(architectures []string) bool {
