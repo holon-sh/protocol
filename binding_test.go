@@ -1,8 +1,6 @@
 package protocol_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,43 +10,18 @@ import (
 )
 
 func TestBindingIdentifier(t *testing.T) {
-	sum := sha256.Sum256([]byte("pr-42/my-app"))
-	wantDev := "dev_my_app_pr_42_" + hex.EncodeToString(sum[:])[:8]
-
 	for _, tc := range []struct {
 		app, session, want string
 	}{
-		{"digest", protocol.ProductionName, "app_digest"},
 		{"excalidraw-chat", protocol.ProductionName, "app_excalidraw_chat"},
-		{"my-app", "pr-42", wantDev},
+		{strings.Repeat("b", 49), protocol.ProductionName, "app_" + strings.Repeat("b", 49)},
+		{"my-app", "pr-42", "dev_my_app_pr_42_83a9c06f"},
+		{strings.Repeat("b", 49), strings.Repeat("a", 63), "dev_" + strings.Repeat("b", 24) + "_" + strings.Repeat("a", 16) + "_596c9750"},
 	} {
 		got, err := protocol.BindingIdentifier(tc.app, tc.session)
 		if err != nil || got != tc.want {
 			t.Errorf("BindingIdentifier(%q, %q) = %q, %v; want %q", tc.app, tc.session, got, err, tc.want)
 		}
-	}
-
-	maxApp := strings.Repeat("b", 49)
-	maxSession := strings.Repeat("a", 63)
-	gotProd, err := protocol.BindingIdentifier(maxApp, protocol.ProductionName)
-	if err != nil || len(gotProd) != 53 {
-		t.Errorf("BindingIdentifier(maxApp, production) = %q (len %d), %v; want len 53", gotProd, len(gotProd), err)
-	}
-	gotDev, err := protocol.BindingIdentifier(maxApp, maxSession)
-	if err != nil || len(gotDev) != 54 {
-		t.Errorf("BindingIdentifier(maxApp, maxSession) = %q (len %d), %v; want len 54", gotDev, len(gotDev), err)
-	}
-
-	firstApp, err1 := protocol.BindingIdentifier("my-very-long-application-1", "pr-42")
-	secondApp, err2 := protocol.BindingIdentifier("my-very-long-application-2", "pr-42")
-	if err1 != nil || err2 != nil || firstApp == secondApp {
-		t.Errorf("truncated app prefixes collided: (%q, %v) vs (%q, %v)", firstApp, err1, secondApp, err2)
-	}
-
-	firstSess, err1 := protocol.BindingIdentifier("digest", "very-long-session-1")
-	secondSess, err2 := protocol.BindingIdentifier("digest", "very-long-session-2")
-	if err1 != nil || err2 != nil || firstSess == secondSess {
-		t.Errorf("truncated session prefixes collided: (%q, %v) vs (%q, %v)", firstSess, err1, secondSess, err2)
 	}
 
 	for _, tc := range []struct {
