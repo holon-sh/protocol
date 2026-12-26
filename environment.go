@@ -3,7 +3,7 @@ package protocol
 import "strings"
 
 // PlatformEnv is set to "1" by the controller in every app container. Requests reach such a container only through
-// Holon's waypoint, which verifies X-Holon-Context and replaces any X-Holon-* header a client sent, so an app may trust
+// Holon's waypoint, which verifies Txn-Token and replaces any X-Holon-* header a client sent, so an app may trust
 // those headers exactly when it is set.
 const PlatformEnv = "HOLON_PLATFORM"
 
