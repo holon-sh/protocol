@@ -268,6 +268,7 @@ func TestProject(t *testing.T) {
 			files:   map[string]string{"pyproject.toml": "", "uv.lock": "", "go.mod": "", "package.json": "{}", ".nvmrc": "24"},
 			install: [][]string{{"uv", "sync"}, {"npm", "install"}},
 		},
+		"go beside node":     {files: map[string]string{"go.mod": "", "package.json": "{}"}, install: [][]string{{"npm", "install"}}},
 		"go alone":           {files: map[string]string{"go.mod": ""}},
 		"two server entries": {files: map[string]string{"package.json": "{}", "server.ts": "", "server.py": ""}, install: [][]string{{"npm", "install"}}},
 	} {
