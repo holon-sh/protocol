@@ -12,11 +12,12 @@ import (
 )
 
 func TestRead(t *testing.T) {
-	fnm := []string{"fnm", "use", "--install-if-missing"}
 	python := []string{".venv/bin/python", "-m", "holon.serve", "server.py"}
 	node := []string{"node_modules/.bin/holon-serve", "src/server.ts"}
 	page := `{"scripts":{"build":"vite build"}}`
 	compile := [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", ".holon/server", "."}}
+	npmPrune := []string{"npm", "prune", "--omit=dev", "--ignore-scripts"}
+	pnpmPrune := []string{"pnpm", "prune", "--prod", "--ignore-scripts"}
 	pnpmState := []string{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}
 	for _, test := range []struct {
 		name        string
@@ -28,74 +29,103 @@ func TestRead(t *testing.T) {
 			name:  "npm, with what the caller keeps under .holon left out",
 			files: map[string]string{"package.json": "{}", "src/server.ts": "", ".nvmrc": "24", ".node-version": "24", ".holon/tooling/vendor/node_modules/x/package.json": "{}"},
 			development: recipe.Recipe{
-				Inputs: []string{".node-version", ".nvmrc", "package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{".node-version", ".nvmrc", "package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Prune: [][]string{npmPrune}, Start: node,
 			},
 		},
 		{
 			name:  "pnpm by its lockfile, which a deployment holds it to",
 			files: map[string]string{"package.json": page, "pnpm-lock.yaml": "", "src/server.ts": ""},
 			development: recipe.Recipe{
-				Inputs: []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{fnm, {"pnpm", "install"}}, Dependencies: []string{"node_modules"},
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{{"pnpm", "install"}}, Dependencies: []string{"node_modules"},
 				Build: [][]string{{"pnpm", "run", "build"}}, Start: node,
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{fnm, {"pnpm", "install", "--frozen-lockfile"}}, Dependencies: []string{"node_modules"},
-				Build: [][]string{{"pnpm", "run", "build"}}, Prune: [][]string{pnpmState}, Start: node,
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{{"pnpm", "install", "--frozen-lockfile"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"pnpm", "run", "build"}}, Prune: [][]string{pnpmPrune, pnpmState}, Start: node,
 			},
 		},
 		{
 			name:  "a page that holon-ui builds, which a development pod can serve instead",
 			files: map[string]string{"package.json": page, "src/server.ts": "", "vite.config.ts": "import { holon } from \"holon-ui/vite\";\n", "ui/index.html": ""},
 			development: recipe.Recipe{
-				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Serve: []string{"node_modules/.bin/holon-ui-dev"}, Page: []string{"ui", "generated/holon-ui", "vite.config.ts"}, Start: node,
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Start: node,
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{npmPrune}, Start: node,
 			},
 		},
 		{
 			name:  "a page that something else builds",
 			files: map[string]string{"package.json": page, "src/server.ts": "", "vite.config.js": "export default {};\n"},
 			development: recipe.Recipe{
-				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Start: node,
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Start: node,
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{npmPrune}, Start: node,
 			},
 		},
 		{
 			name:  "uv with a page that holon-ui builds, whose tooling a deployment prunes",
 			files: map[string]string{".python-version": "3.13\n", "pyproject.toml": "", "requirements-dev.txt": "", "uv.lock": "", "server.py": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
 			development: recipe.Recipe{
-				Inputs: []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
+				Runtimes: []string{"python"},
+				Inputs:   []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"}, Install: [][]string{{"uv", "sync"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Serve: []string{"node_modules/.bin/holon-ui-dev"}, Page: []string{"ui", "generated/holon-ui", "vite.config.mts"}, Start: python,
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
+				Runtimes: []string{"python"},
+				Inputs:   []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"}, Install: [][]string{{"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{{"rm", "-rf", "node_modules"}}, Start: python,
 			},
 		},
 		{
-			name: "uv with a Node hook, which keeps the modules it runs on",
+			name: "uv with a Node hook, which keeps prod modules and adds node runtime",
 			files: map[string]string{
 				"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, "hooks/pre-deploy.ts": "",
 			},
 			development: recipe.Recipe{
-				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}},
+				Runtimes: []string{"node", "python"},
+				Inputs:   []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{{"uv", "sync"}, {"npm", "install"}},
 				Dependencies: []string{".venv", "node_modules"}, Build: [][]string{{"npm", "run", "build"}}, Start: python,
 				Hook: hookartifact.Command(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.ts", Runtime: "node"}),
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}},
-				Dependencies: []string{".venv", "node_modules"}, Build: [][]string{{"npm", "run", "build"}}, Start: python,
+				Runtimes: []string{"node", "python"},
+				Inputs:   []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{{"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}},
+				Dependencies: []string{".venv", "node_modules"}, Build: [][]string{{"npm", "run", "build"}}, Prune: [][]string{npmPrune}, Start: python,
 				Hook: hookartifact.Command(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.ts", Runtime: "node"}),
+			},
+		},
+		{
+			name: "go with a Python pre-deploy hook uses python3 and adds python runtime",
+			files: map[string]string{
+				"go.mod": "", "server.go": "", "hooks/pre-deploy.py": "def run(): pass\n",
+			},
+			development: recipe.Recipe{
+				Runtimes: []string{"python"},
+				Compile:  compile, Start: []string{".holon/server"},
+				Hook: hookartifact.CommandWithPython(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"}, "python3"),
+			},
+			deployment: recipe.Recipe{
+				Runtimes: []string{"python"},
+				Compile:  compile, Start: []string{".holon/server"},
+				Hook: hookartifact.CommandWithPython(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"}, "python3"),
 			},
 		},
 		{
@@ -104,28 +134,31 @@ func TestRead(t *testing.T) {
 				"go.mod": "", "go.sum": "", "server.go": "", "package.json": page, "pnpm-lock.yaml": "", "pyproject.toml": "", "uv.lock": "",
 			},
 			development: recipe.Recipe{
-				Inputs: []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{fnm, {"pnpm", "install"}}, Dependencies: []string{"node_modules"},
+				Inputs: []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{{"pnpm", "install"}}, Dependencies: []string{"node_modules"},
 				Build: [][]string{{"pnpm", "run", "build"}}, Compile: compile, Start: []string{".holon/server"},
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{fnm, {"pnpm", "install", "--frozen-lockfile"}}, Dependencies: []string{"node_modules"},
-				Build: [][]string{{"pnpm", "run", "build"}}, Compile: compile, Prune: [][]string{pnpmState, {"rm", "-rf", "node_modules"}}, Start: []string{".holon/server"},
+				Inputs: []string{"package.json", "pnpm-lock.yaml"}, Install: [][]string{{"pnpm", "install", "--frozen-lockfile"}}, Dependencies: []string{"node_modules"},
+				Build: [][]string{{"pnpm", "run", "build"}}, Compile: compile, Prune: [][]string{{"rm", "-rf", "node_modules"}}, Start: []string{".holon/server"},
 			},
 		},
 		{
 			name:        "go alone, which installs nothing",
 			files:       map[string]string{"go.mod": "", "server.go": ""},
-			development: recipe.Recipe{Inputs: []string{}, Install: [][]string{fnm}, Compile: compile, Start: []string{".holon/server"}},
-			deployment:  recipe.Recipe{Inputs: []string{}, Install: [][]string{fnm}, Compile: compile, Start: []string{".holon/server"}},
+			development: recipe.Recipe{Compile: compile, Start: []string{".holon/server"}},
+			deployment:  recipe.Recipe{Compile: compile, Start: []string{".holon/server"}},
 		},
 		{
 			name:  "npm by its entry, beside python and go tooling",
 			files: map[string]string{"package.json": "{}", "src/server.ts": "", "pyproject.toml": "", "uv.lock": "", "go.mod": "", "web/.nvmrc": "20"},
 			development: recipe.Recipe{
-				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
 			},
 			deployment: recipe.Recipe{
-				Inputs: []string{"package.json"}, Install: [][]string{fnm, {"npm", "install"}}, Dependencies: []string{"node_modules"}, Start: node,
+				Runtimes: []string{"node"},
+				Inputs:   []string{"package.json"}, Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
+				Prune: [][]string{npmPrune}, Start: node,
 			},
 		},
 	} {

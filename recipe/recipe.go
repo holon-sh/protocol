@@ -30,6 +30,9 @@ const (
 )
 
 type Recipe struct {
+	// Runtimes are the sorted production runtime addons ("node", "python") required by the server and its lifecycle
+	// hooks. An empty slice means the shared base OS alone suffices (for example a Go server with no Node/Python hooks).
+	Runtimes []string
 	// Inputs are the files whose bytes decide what Install produces.
 	Inputs []string
 	// Open reports that Install reads more of the project than Inputs name: it runs scripts of the project's own, or
@@ -65,8 +68,8 @@ var Generated = []string{".holon", "generated/holon-sh", "generated/holon-ui", "
 
 var entries = []string{"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go"}
 
-// Read returns the recipe of the app in source: its project's, after the step that selects the project's Node, and with
-// the start of its one server entry. The entry's language picks the toolchain, whatever manifests are beside it.
+// Read returns the recipe of the app in source, with the start of its one server entry. The entry's language picks the
+// toolchain, whatever manifests are beside it.
 func Read(source fs.FS, profile Profile) (Recipe, error) {
 	files, err := list(source)
 	if err != nil {
@@ -87,9 +90,6 @@ func Read(source fs.FS, profile Profile) (Recipe, error) {
 	if len(r.Compile) == 0 {
 		r.Start = append(r.Start, found[0])
 	}
-	// fnm selects the Node the project names before anything runs on it.
-	r.Install = append([][]string{{"fnm", "use", "--install-if-missing"}}, r.Install...)
-	r.Inputs = append(keep(files, func(n string) bool { return slices.Contains([]string{".nvmrc", ".node-version"}, n) }), r.Inputs...)
 	return r, nil
 }
 
@@ -127,14 +127,19 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 		return Recipe{}, err
 	}
 	var r Recipe
+	var serverRuntime string
 	python := keep([]string{"pyproject.toml", "requirements.txt", "poetry.lock", "pdm.lock", "uv.lock"}, func(n string) bool { return slices.Contains(files, n) })
 	switch {
 	case len(python) > 0 && (language == ".py" || language == ""):
 		r, err = uv(source, files, python, profile)
+		serverRuntime = "python"
 	case slices.Contains(files, "go.mod") && (language == ".go" || language == ""):
 		// The build fetches the modules it needs, so there is nothing to install.
 		const server = ".holon/server"
-		r = Recipe{Compile: [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", server, "."}}, Start: []string{server}}
+		r = Recipe{
+			Compile: [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", server, "."}},
+			Start:   []string{server},
+		}
 	case language == ".py", language == ".go", !slices.Contains(files, "package.json"):
 		return Recipe{}, errors.New("found neither go.mod, package.json nor pyproject.toml")
 	}
@@ -147,16 +152,32 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 			return Recipe{}, err
 		}
 		if r.Start == nil {
+			serverRuntime = "node"
 			r.Start = page.Start
 		} else if profile == Deployment && !slices.ContainsFunc(hooks, func(h protocol.Hook) bool { return h.Runtime == "node" }) {
-			page.Prune = append(page.Prune, []string{"rm", "-rf", "node_modules"})
+			page.Prune = [][]string{{"rm", "-rf", "node_modules"}}
 		}
 		r.Inputs, r.Open, r.Install = append(r.Inputs, page.Inputs...), r.Open || page.Open, append(r.Install, page.Install...)
 		r.Dependencies, r.Build, r.Prune = append(r.Dependencies, page.Dependencies...), page.Build, page.Prune
 		r.Serve, r.Page = page.Serve, page.Page
 	}
+	var runtimes []string
+	if serverRuntime != "" {
+		runtimes = append(runtimes, serverRuntime)
+	}
+	for _, h := range hooks {
+		if h.Runtime == "node" || h.Runtime == "python" {
+			runtimes = append(runtimes, h.Runtime)
+		}
+	}
+	slices.Sort(runtimes)
+	r.Runtimes = slices.Compact(runtimes)
 	if i := slices.IndexFunc(hooks, func(h protocol.Hook) bool { return h.Event == "pre-deploy" }); i >= 0 {
-		r.Hook = hookartifact.Command(hooks[i])
+		if hooks[i].Runtime == "python" && serverRuntime != "python" {
+			r.Hook = hookartifact.CommandWithPython(hooks[i], "python3")
+		} else {
+			r.Hook = hookartifact.Command(hooks[i])
+		}
 	}
 	return r, nil
 }
@@ -265,6 +286,21 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 			r.Serve, r.Page = []string{"node_modules/.bin/holon-ui-dev"}, append([]string{"ui", "generated/holon-ui"}, configs...)
 		}
 	}
+	if profile == Deployment {
+		switch manager {
+		case "npm":
+			r.Prune = [][]string{{"npm", "prune", "--omit=dev", "--ignore-scripts"}}
+		case "pnpm":
+			if slices.Contains(files, "pnpm-lock.yaml") {
+				r.Install = [][]string{{"pnpm", "install", "--frozen-lockfile"}}
+			}
+			// pnpm prune strips devDependencies; removing pnpm's timestamped state files keeps frozen images deterministic.
+			r.Prune = [][]string{
+				{"pnpm", "prune", "--prod", "--ignore-scripts"},
+				{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"},
+			}
+		}
+	}
 	// npm and pnpm run [these scripts] of the project on an install and compile its binding.gyp if it has one, and pnpm runs
 	// its .pnpmfile.
 	//
@@ -280,13 +316,6 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 			manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies, manifest.PeerDependencies,
 			manifest.Overrides, manifest.Resolutions, manifest.PNPM,
 		}, local)
-	if profile == Deployment && manager == "pnpm" {
-		// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
-		r.Prune = [][]string{{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}}
-		if slices.Contains(files, "pnpm-lock.yaml") {
-			r.Install = [][]string{{"pnpm", "install", "--frozen-lockfile"}}
-		}
-	}
 	return r, nil
 }
 

@@ -44,9 +44,15 @@ if inspect.isawaitable(result):
 )
 
 func Command(h protocol.Hook) []string {
+	return CommandWithPython(h, ".venv/bin/python")
+}
+
+// CommandWithPython builds the hook invocation using python for Python hooks (for example ".venv/bin/python" for
+// Python apps or "python3" when a Go or Node app runs a Python hook without a virtualenv).
+func CommandWithPython(h protocol.Hook, python string) []string {
 	switch h.Runtime {
 	case "python":
-		return []string{".venv/bin/python", "-B", "-c", pythonHook, h.Path}
+		return []string{python, "-B", "-c", pythonHook, h.Path}
 	case "node":
 		return []string{"node", "--input-type=module", "--eval", nodeHook, h.Path}
 	default:
