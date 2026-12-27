@@ -59,9 +59,9 @@ type Recipe struct {
 }
 
 // Generated are the directories that the CLI adds to a source overlay: its tooling with what it read from the app, the
-// clients of a TypeScript server and of a page, and those of a Go server, or of a Python server in holon/apps. What they
-// hold is no part of the project, and none of it is one of a recipe's Inputs.
-var Generated = []string{".holon", "generated/holon-sh", "generated/holon-ui", "holon"}
+// clients of a TypeScript server and of a page, and those of a Go server in holon or of a Python server in holon_apps.
+// What they hold is no part of the project, and none of it is one of a recipe's Inputs.
+var Generated = []string{".holon", "generated/holon-sh", "generated/holon-ui", "holon", "holon_apps"}
 
 var entries = []string{"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go"}
 

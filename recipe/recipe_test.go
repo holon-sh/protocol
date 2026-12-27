@@ -218,6 +218,10 @@ func TestInputs(t *testing.T) {
 		".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "binding.gyp", "npm-shrinkwrap.json", "package-lock.json", "package.json", "packages/b/package.json",
 		"patches/ms.patch", "pnpm-lock.yaml", "pnpm-workspace.yaml", "pnpmfile.cjs",
 	}
+	generated := []string{".holon", "generated/holon-sh", "generated/holon-ui", "holon", "holon_apps"}
+	if !reflect.DeepEqual(recipe.Generated, generated) {
+		t.Errorf("Generated = %q; want %q", recipe.Generated, generated)
+	}
 	for _, below := range []string{"", "/package.json", "/requirements.txt"} {
 		files := map[string]string{"README.md": "", "notes.txt": "", "requirements.md": "", "src/index.ts": ""}
 		for _, input := range want {
@@ -226,7 +230,7 @@ func TestInputs(t *testing.T) {
 				files[input] = "{}"
 			}
 		}
-		for _, dir := range recipe.Generated {
+		for _, dir := range generated {
 			files[dir+below] = "{}"
 		}
 		if got, err := recipe.Project(sourceOf(files), recipe.Development); err != nil || !reflect.DeepEqual(got.Inputs, want) {
