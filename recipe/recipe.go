@@ -273,8 +273,8 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
 		"predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall",
 	}
-	workspace, err := fs.ReadFile(source, "pnpm-workspace.yaml")
-	r.Open = len(manifest.Workspaces) != 0 || err == nil && !pnpmSettings.Match(append(workspace, '\n')) ||
+	workspace, _ := fs.ReadFile(source, "pnpm-workspace.yaml")
+	r.Open = len(manifest.Workspaces) != 0 || slices.Contains(files, "pnpm-workspace.yaml") && !pnpmSettings.Match(append(workspace, '\n')) ||
 		slices.ContainsFunc([]string{"binding.gyp", ".pnpmfile.cjs", ".pnpmfile.mjs"}, func(n string) bool { return slices.Contains(files, n) }) ||
 		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" }) ||
 		slices.ContainsFunc([]any{
