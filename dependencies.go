@@ -45,7 +45,7 @@ func Dependencies(apps []App) []string {
 	visit = func(name string) {
 		active, seen := visiting[name]
 		if active {
-			problems = append(problems, "dependency graph contains a cycle")
+			problems = append(problems, "dependency graph contains a cycle through "+name)
 		}
 		if seen {
 			return
