@@ -38,6 +38,14 @@ type Reload struct {
 	Mount string `json:"mount,omitempty"`
 }
 
+// ReloadRequest is the body of a reload. Overlay may bring the bytes that Source names, which the pod then pushes to the
+// app's repository. Without it, the pod fetches Source from there.
+type ReloadRequest struct {
+	Reload
+
+	Overlay []byte `json:"overlay,omitempty"`
+}
+
 type ReloadReply struct {
 	Error  string `json:"error,omitempty"`
 	Output string `json:"output,omitempty"`
