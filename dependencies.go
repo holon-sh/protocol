@@ -1,6 +1,9 @@
 package protocol
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 func Dependencies(apps []App) []string {
 	var problems []string
@@ -40,24 +43,24 @@ func Dependencies(apps []App) []string {
 			}
 		}
 	}
-	visiting := map[string]bool{}
+	visited := map[string]bool{}
+	var path []string
 	var visit func(string)
 	visit = func(name string) {
-		active, seen := visiting[name]
-		if active {
-			problems = append(problems, "dependency graph contains a cycle")
+		if i := slices.Index(path, name); i >= 0 {
+			problems = append(problems, "apps cannot require each other: "+strings.Join(append(path[i:], name), " -> "))
 		}
-		if seen {
+		if visited[name] {
 			return
 		}
-		visiting[name] = true
+		visited[name], path = true, append(path, name)
 		for _, target := range slices.Concat(byName[name].Requires, byName[name].Bindings) {
 			visit(target)
 		}
-		visiting[name] = false
+		path = path[:len(path)-1]
 	}
-	for name := range byName {
-		visit(name)
+	for _, app := range apps {
+		visit(app.Name)
 	}
 	return problems
 }
