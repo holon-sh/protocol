@@ -38,13 +38,12 @@ type Reload struct {
 	Mount string `json:"mount,omitempty"`
 }
 
-// MaxReloadOverlay is how large the Overlay of a ReloadRequest may be. An API holds it in memory for as long as the
-// reload takes, and at 20 Mbit/s it is sent in about 0.1 s. A larger overlay goes to the app's repository first.
+// MaxReloadOverlay is how many bytes the Overlay of a ReloadRequest may have. An API holds them in memory until the
+// reload is over.
 const MaxReloadOverlay = 256 << 10
 
-// ReloadRequest is the body of a reload. Overlay holds the bytes that Source names, packed as they are in the app's
-// repository: the pod runs them, and pushes them there before it records the save. Without them the pod fetches Source
-// from there. Base is there in either case.
+// ReloadRequest is the body of a reload. Overlay may bring the bytes that Source names, which the pod then pushes to the
+// app's repository. Without it, the pod fetches Source from there.
 type ReloadRequest struct {
 	Reload
 
