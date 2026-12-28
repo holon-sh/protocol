@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -30,11 +28,6 @@ const (
 )
 
 type Recipe struct {
-	// Inputs are the files whose bytes decide what Install produces.
-	Inputs []string
-	// Open reports that Install reads more of the project than Inputs name: it runs scripts of the project's own, or
-	// installs packages from the project's folders. Only running it tells whether what it produced is current.
-	Open    bool
 	Install [][]string
 	// Dependencies are the directories Install fills. They change less often than the rest of a project, so a
 	// frozen image keeps them in a layer of their own.
@@ -60,7 +53,7 @@ type Recipe struct {
 
 // Generated are the directories that the CLI adds to a source overlay: its tooling with what it read from the app, the
 // clients of a TypeScript server and of a page, and those of a Go server in holon or of a Python server in holon_apps.
-// What they hold is no part of the project, and none of it is one of a recipe's Inputs.
+// What they hold is no part of the project.
 var Generated = []string{".holon", "generated/holon-sh", "generated/holon-ui", "holon", "holon_apps"}
 
 var entries = []string{"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go"}
@@ -89,7 +82,6 @@ func Read(source fs.FS, profile Profile) (Recipe, error) {
 	}
 	// fnm selects the Node the project names before anything runs on it.
 	r.Install = append([][]string{{"fnm", "use", "--install-if-missing"}}, r.Install...)
-	r.Inputs = append(keep(files, func(n string) bool { return slices.Contains([]string{".nvmrc", ".node-version"}, n) }), r.Inputs...)
 	return r, nil
 }
 
@@ -151,8 +143,7 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 		} else if profile == Deployment && !slices.ContainsFunc(hooks, func(h protocol.Hook) bool { return h.Runtime == "node" }) {
 			page.Prune = append(page.Prune, []string{"rm", "-rf", "node_modules"})
 		}
-		r.Inputs, r.Open, r.Install = append(r.Inputs, page.Inputs...), r.Open || page.Open, append(r.Install, page.Install...)
-		r.Dependencies, r.Build, r.Prune = append(r.Dependencies, page.Dependencies...), page.Build, page.Prune
+		r.Install, r.Dependencies, r.Build, r.Prune = append(r.Install, page.Install...), append(r.Dependencies, page.Dependencies...), page.Build, page.Prune
 		r.Serve, r.Page = page.Serve, page.Page
 	}
 	if i := slices.IndexFunc(hooks, func(h protocol.Hook) bool { return h.Event == "pre-deploy" }); i >= 0 {
@@ -169,25 +160,13 @@ func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
 	if profile == Deployment {
 		sync = append(sync, "--locked", "--no-dev")
 	}
-	manifest, err := fs.ReadFile(source, "pyproject.toml")
-	if err != nil {
+	if _, err := fs.Stat(source, "pyproject.toml"); err != nil {
 		return Recipe{}, err
 	}
 	return Recipe{
-		Inputs: keep(files, func(n string) bool {
-			return slices.Contains([]string{"pyproject.toml", "setup.py", "setup.cfg"}, path.Base(n)) || path.Ext(n) == ".txt" && strings.HasPrefix(path.Base(n), "requirements") ||
-				slices.Contains([]string{"uv.lock", "uv.toml", ".python-version"}, n)
-		}),
-		Open:    uvLocal.Match(manifest),
 		Install: [][]string{sync}, Dependencies: []string{".venv"}, Start: []string{".venv/bin/python", "-m", "holon.serve"},
 	}, nil
 }
-
-// uvLocal finds what may install a package from the project's folders: a key for [uv's sources or workspace], in each of
-// the ways that TOML can write one, or a dependency on a file.
-//
-// [uv's sources or workspace]: https://docs.astral.sh/uv/concepts/projects/dependencies/#dependency-sources
-var uvLocal = regexp.MustCompile(`(?s)uv\b.*\b(sources|workspace)["']?\s*[\].=]|@\s*file:`)
 
 func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	if other := keep([]string{"bun.lock", "bun.lockb", ".bun-version", "yarn.lock"}, func(n string) bool { return slices.Contains(files, n) }); len(other) > 0 {
@@ -198,12 +177,9 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		return Recipe{}, err
 	}
 	var manifest struct {
-		Dependencies, DevDependencies, OptionalDependencies, PeerDependencies, Overrides, Resolutions, PNPM any
-
 		PackageManager string            `json:"packageManager"`
 		Engines        map[string]string `json:"engines"`
 		Scripts        map[string]string `json:"scripts"`
-		Workspaces     json.RawMessage   `json:"workspaces"`
 		DevEngines     struct {
 			PackageManager json.RawMessage `json:"packageManager"`
 		} `json:"devEngines"`
@@ -248,10 +224,6 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		return Recipe{}, fmt.Errorf("package.json declares the package manager %s: Node.js projects install with npm or pnpm", manager)
 	}
 	r := Recipe{
-		Inputs: keep(files, func(n string) bool {
-			return strings.HasPrefix(n, "patches/") ||
-				slices.Contains([]string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "binding.gyp", ".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpmfile.cjs"}, path.Base(n))
-		}),
 		Install: [][]string{{manager, "install"}}, Dependencies: []string{"node_modules"}, Start: []string{"node_modules/.bin/holon-serve"},
 	}
 	if manifest.Scripts["build"] != "" {
@@ -265,22 +237,6 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 			r.Serve, r.Page = []string{"node_modules/.bin/holon-ui-dev"}, append([]string{"ui", "generated/holon-ui"}, configs...)
 		}
 	}
-	// npm and pnpm run [these scripts] of the project on an install and compile its binding.gyp if it has one, and pnpm runs
-	// its .pnpmfile.
-	//
-	// [these scripts]: https://docs.npmjs.com/cli/v11/using-npm/scripts#npm-install
-	scripts := []string{
-		"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
-		"predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall",
-	}
-	workspace, _ := fs.ReadFile(source, "pnpm-workspace.yaml")
-	r.Open = len(manifest.Workspaces) != 0 || slices.Contains(files, "pnpm-workspace.yaml") && !pnpmSettings.Match(append(workspace, '\n')) ||
-		slices.ContainsFunc([]string{"binding.gyp", ".pnpmfile.cjs", ".pnpmfile.mjs"}, func(n string) bool { return slices.Contains(files, n) }) ||
-		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" }) ||
-		slices.ContainsFunc([]any{
-			manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies, manifest.PeerDependencies,
-			manifest.Overrides, manifest.Resolutions, manifest.PNPM,
-		}, local)
 	if profile == Deployment && manager == "pnpm" {
 		// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
 		r.Prune = [][]string{{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}}
@@ -289,33 +245,6 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		}
 	}
 	return r, nil
-}
-
-// pnpmSettings matches a pnpm-workspace.yaml that declares no workspace. It has only [settings] that say which releases
-// pnpm takes from a registry and which of them may run scripts.
-//
-// [settings]: https://pnpm.io/settings
-var pnpmSettings = regexp.MustCompile(`^(#.*\n)*((minimumReleaseAge(Exclude)?|allowBuilds):.*\n(([ #]|- ).*\n|\r?\n)*)+$`)
-
-var (
-	localURL = regexp.MustCompile(`(?i)^(file|link|workspace|portal|[a-z]):`)
-	anyURL   = regexp.MustCompile(`(?i)^(git\+)?[a-z]+:`)
-	archive  = regexp.MustCompile(`(?i)\.(tgz|tar|tar\.gz|tar\.bz2|tbz2?)$`)
-	// notPath is a range, a tag or an override's $name, user/repo on GitHub, or an override's $@scope/name.
-	notPath = regexp.MustCompile(`^(([^./][^/]*)?|[^\s./@:~][^\s/@:]*/[^\s/@:#]+(#.*)?|\$@[^/]+/[^/]+)$`)
-)
-
-// local reports whether one of versions, a value of package.json, may be [a local path].
-//
-// [a local path]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#local-paths
-func local(versions any) bool {
-	switch v := versions.(type) {
-	case string:
-		return localURL.MatchString(v) || !anyURL.MatchString(v) && (archive.MatchString(v) || !notPath.MatchString(v))
-	case map[string]any:
-		return slices.ContainsFunc(slices.Collect(maps.Values(v)), local)
-	}
-	return false
 }
 
 func keep(names []string, wanted func(string) bool) []string {
