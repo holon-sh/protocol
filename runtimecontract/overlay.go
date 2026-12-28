@@ -38,10 +38,6 @@ type Reload struct {
 	Mount string `json:"mount,omitempty"`
 }
 
-// MaxReloadOverlay is how many bytes the Overlay of a ReloadRequest may have. An API holds them in memory until the
-// reload is over.
-const MaxReloadOverlay = 256 << 10
-
 // ReloadRequest is the body of a reload. Overlay may bring the bytes that Source names, which the pod then pushes to the
 // app's repository. Without it, the pod fetches Source from there.
 type ReloadRequest struct {
