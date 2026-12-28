@@ -78,7 +78,7 @@ func Read(source fs.FS, profile Profile) (Recipe, error) {
 	if len(found) == 1 {
 		language = path.Ext(found[0])
 	}
-	r, err := project(source, files, language, profile)
+	r, err := project(source, files, language, true, profile)
 	if err != nil {
 		return Recipe{}, err
 	}
@@ -101,7 +101,7 @@ func Project(source fs.FS, profile Profile) (Recipe, error) {
 	if err != nil {
 		return Recipe{}, err
 	}
-	return project(source, files, "", profile)
+	return project(source, files, "", false, profile)
 }
 
 func list(source fs.FS) (files []string, err error) {
@@ -121,8 +121,9 @@ func list(source fs.FS) (files []string, err error) {
 	return files, err
 }
 
-// project reads the recipe of a project whose server is written in language, a file extension, or is not known.
-func project(source fs.FS, files []string, language string, profile Profile) (Recipe, error) {
+// project reads the recipe of a project whose server is written in language, a file extension, or is not known. app is
+// true for an app that a pod runs, and false for a project on a laptop.
+func project(source fs.FS, files []string, language string, app bool, profile Profile) (Recipe, error) {
 	hooks, err := hookartifact.Discover(source)
 	if err != nil {
 		return Recipe{}, err
@@ -131,7 +132,7 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 	python := keep([]string{"pyproject.toml", "requirements.txt", "poetry.lock", "pdm.lock", "uv.lock"}, func(n string) bool { return slices.Contains(files, n) })
 	switch {
 	case len(python) > 0 && (language == ".py" || language == ""):
-		r, err = uv(source, files, python, language != "", profile)
+		r, err = uv(source, files, python, app, profile)
 	case slices.Contains(files, "go.mod") && (language == ".go" || language == ""):
 		// The build fetches the modules it needs, so there is nothing to install.
 		const server = ".holon/server"
@@ -162,7 +163,6 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 	return r, nil
 }
 
-// uv reads the recipe of a Python project. app is true for an app that a pod runs, and false for a project on a laptop.
 func uv(source fs.FS, files, found []string, app bool, profile Profile) (Recipe, error) {
 	if !slices.Contains(files, "uv.lock") {
 		return Recipe{}, fmt.Errorf("found %s but no uv.lock: Python projects install with uv from a pyproject.toml and its uv.lock", strings.Join(found, ", "))
