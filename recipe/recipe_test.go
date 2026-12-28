@@ -152,6 +152,10 @@ func TestReadOpen(t *testing.T) {
 		"an addon of the project's own":  {map[string]string{"package.json": "{}", "binding.gyp": "{}"}, true},
 		"npm workspaces":                 {map[string]string{"package.json": `{"workspaces":["packages/*"]}`}, true},
 		"a pnpm workspace":               {map[string]string{"package.json": "{}", "pnpm-workspace.yaml": ""}, true},
+		"a package below pnpm settings":  {map[string]string{"package.json": "{}", "pnpm-workspace.yaml": "nodeLinker: hoisted\n", "greeter/package.json": "{}"}, true},
+		"a YAML one below pnpm settings": {map[string]string{"package.json": "{}", "pnpm-workspace.yaml": "nodeLinker: hoisted\n", "greeter/package.yaml": ""}, true},
+		"a link beside pnpm settings":    {map[string]string{"package.json": `{"dependencies":{"ms":"link:ms"}}`, "pnpm-workspace.yaml": "nodeLinker: hoisted\n"}, true},
+		"code beside pnpm settings":      {map[string]string{"package.json": "{}", "pnpm-workspace.yaml": "nodeLinker: hoisted\n", ".pnpmfile.cjs": ""}, true},
 		"code that changes packages":     {map[string]string{"package.json": "{}", "pnpm-lock.yaml": "", ".pnpmfile.cjs": ""}, true},
 		"a module that changes packages": {map[string]string{"package.json": "{}", "pnpm-lock.yaml": "", ".pnpmfile.mjs": ""}, true},
 		"an npm override":                {map[string]string{"package.json": `{"overrides":{"ms":"2.1.3","greeter":{"ms":"file:ms"}}}`}, true},
@@ -180,6 +184,45 @@ func TestReadOpen(t *testing.T) {
 		for _, kind := range []string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"} {
 			rows[kind+" at "+version] = row{map[string]string{"package.json": `{"` + kind + `":{"ms":"2.1.3","greeter":"` + version + `"}}`}, open}
 		}
+	}
+	for _, setting := range []string{
+		"minimumReleaseAge", "minimumReleaseAgeExclude", "minimumReleaseAgeIgnoreMissingTime", "minimumReleaseAgeStrict",
+		"trustPolicy", "trustPolicyExclude", "trustPolicyIgnoreAfter",
+		"allowBuilds", "dangerouslyAllowAllBuilds", "ignoredBuiltDependencies", "neverBuiltDependencies", "onlyBuiltDependencies", "strictDepBuilds",
+		"autoInstallPeers", "dedupePeerDependents", "ignoredOptionalDependencies", "peerDependencyRules", "strictPeerDependencies", "supportedArchitectures",
+		"hoist", "hoistPattern", "nodeLinker", "publicHoistPattern", "shamefullyHoist", "engineStrict", "saveExact", "savePrefix",
+	} {
+		rows["pnpm's setting "+setting] = row{map[string]string{"package.json": "{}", "pnpm-workspace.yaml": setting + ": x\n"}, false}
+	}
+	for workspace, open := range map[string]bool{
+		"minimumReleaseAgeExclude:\n  - \"@acme/ui\"\n  - greeter@0.0.1\n":                                                   false,
+		"# reviewed\r\nallowBuilds:\r\n  esbuild: true\r\n\r\nhoistPattern:\r\n- \"*\"\r\n# flat\r\nnodeLinker: hoisted\r\n": false,
+		"# no settings\n":                                                        true,
+		"packages:\n  - packages/*\n":                                            true,
+		"nodeLinker: hoisted\npackages:\n  - packages/*\n":                       true,
+		"nodeLinker: hoisted\rpackages:\r  - packages/*\r":                       true,
+		"nodeLinker: hoisted\n\"packages\":\n  - packages/*\n":                   true,
+		"nodeLinker: hoisted\npackages : [packages/*]\n":                         true,
+		"nodeLinker: hoisted\n? packages\n: - packages/*\n":                      true,
+		"nodeLinker: hoisted\n<<: { packages: [packages/*] }\n":                  true,
+		"{ nodeLinker: hoisted, packages: [packages/*] }\n":                      true,
+		"  nodeLinker: hoisted\n  packages: [packages/*]\n":                      true,
+		"# indented\n  packages:\n    - packages/*\n":                            true,
+		"--- { packages: [packages/*] }\n":                                       true,
+		"nodeLinker: hoisted\n---\n  packages: [packages/*]\n":                   true,
+		"overrides:\n  ms: link:ms\n":                                            true,
+		"catalog:\n  ms: 2.1.3\n":                                                true,
+		"catalogs:\n  old:\n    ms: 2.0.0\n":                                     true,
+		"packageExtensions:\n  greeter:\n    dependencies:\n      ms: file:ms\n": true,
+		"patchedDependencies:\n  ms: src/ms.patch\n":                             true,
+		"pnpmfile: src/pnpmfile.cjs\n":                                           true,
+		"configDependencies:\n  pnpm-plugin-acme: 1.0.0\n":                       true,
+		"onlyBuiltDependenciesFile: built.json\n":                                true,
+		"blockExoticSubdeps: false\n":                                            true,
+		"include:\n  ./settings.yaml: \"*\"\n":                                   true,
+		"nodeLinker: hoisted\nsomeLaterSetting: true\n":                          true,
+	} {
+		rows["pnpm-workspace.yaml with "+workspace] = row{map[string]string{"package.json": "{}", "pnpm-workspace.yaml": workspace}, open}
 	}
 	for manifest, open := range map[string]bool{
 		"[tool.uv.sources]\ngreeter = { path = \"greeter\" }\n":            true,
