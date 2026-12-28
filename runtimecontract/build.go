@@ -1,9 +1,6 @@
 package runtimecontract
 
-const (
-	BuildPath    = "/.holon/build"
-	BaseImageEnv = "HOLON_BASE_IMAGE"
-)
+const BuildPath = "/.holon/build"
 
 // Build names the overlay a pod prepares as a deployment runs it, and what to do with the result: freeze it into an
 // image, run a command in it, or both.
