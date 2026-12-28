@@ -22,7 +22,8 @@ import (
 type Profile int
 
 const (
-	// Development installs what the project declares, development dependencies included.
+	// Development installs what the project declares, development dependencies included. Only Read leaves out Python's dev
+	// group: a pod runs the app without it, as a deployment does, while a laptop has the project's linters and tests to run.
 	Development Profile = iota
 	// Deployment holds uv and pnpm to the project's lockfile, which npm may still go beyond, and has Prune remove what only
 	// a build needs.
@@ -130,7 +131,7 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 	python := keep([]string{"pyproject.toml", "requirements.txt", "poetry.lock", "pdm.lock", "uv.lock"}, func(n string) bool { return slices.Contains(files, n) })
 	switch {
 	case len(python) > 0 && (language == ".py" || language == ""):
-		r, err = uv(source, files, python, profile)
+		r, err = uv(source, files, python, language != "", profile)
 	case slices.Contains(files, "go.mod") && (language == ".go" || language == ""):
 		// The build fetches the modules it needs, so there is nothing to install.
 		const server = ".holon/server"
@@ -161,13 +162,18 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 	return r, nil
 }
 
-func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
+// uv reads the recipe of a Python project. app is true for an app that a pod runs, and false for a project on a laptop.
+func uv(source fs.FS, files, found []string, app bool, profile Profile) (Recipe, error) {
 	if !slices.Contains(files, "uv.lock") {
 		return Recipe{}, fmt.Errorf("found %s but no uv.lock: Python projects install with uv from a pyproject.toml and its uv.lock", strings.Join(found, ", "))
 	}
 	sync := []string{"uv", "sync"}
 	if profile == Deployment {
-		sync = append(sync, "--locked", "--no-dev")
+		sync = append(sync, "--locked")
+	}
+	// --no-dev also uninstalls the dev group, so an install on a laptop must not have it.
+	if app || profile == Deployment {
+		sync = append(sync, "--no-dev")
 	}
 	manifest, err := fs.ReadFile(source, "pyproject.toml")
 	if err != nil {

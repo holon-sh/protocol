@@ -74,7 +74,7 @@ func TestRead(t *testing.T) {
 			name:  "uv with a page that holon-ui builds, whose tooling a deployment prunes",
 			files: map[string]string{".python-version": "3.13\n", "pyproject.toml": "", "requirements-dev.txt": "", "uv.lock": "", "server.py": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
 			development: recipe.Recipe{
-				Inputs: []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
+				Inputs: []string{".python-version", "pyproject.toml", "requirements-dev.txt", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--no-dev"}, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
 				Build: [][]string{{"npm", "run", "build"}}, Serve: []string{"node_modules/.bin/holon-ui-dev"}, Page: []string{"ui", "generated/holon-ui", "vite.config.mts"}, Start: python,
 			},
 			deployment: recipe.Recipe{
@@ -88,7 +88,7 @@ func TestRead(t *testing.T) {
 				"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, "hooks/pre-deploy.ts": "",
 			},
 			development: recipe.Recipe{
-				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync"}, {"npm", "install"}},
+				Inputs: []string{"pyproject.toml", "uv.lock", "package.json"}, Install: [][]string{fnm, {"uv", "sync", "--no-dev"}, {"npm", "install"}},
 				Dependencies: []string{".venv", "node_modules"}, Build: [][]string{{"npm", "run", "build"}}, Start: python,
 				Hook: hookartifact.Command(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.ts", Runtime: "node"}),
 			},
@@ -271,6 +271,10 @@ func TestProject(t *testing.T) {
 		"python before go and node": {
 			files:   map[string]string{"pyproject.toml": "", "uv.lock": "", "go.mod": "", "package.json": "{}", ".nvmrc": "24"},
 			install: [][]string{{"uv", "sync"}, {"npm", "install"}},
+		},
+		"a Python app, whose dev group stays installed": {
+			files:   map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": ""},
+			install: [][]string{{"uv", "sync"}},
 		},
 		"go beside node":     {files: map[string]string{"go.mod": "", "package.json": "{}"}, install: [][]string{{"npm", "install"}}},
 		"go alone":           {files: map[string]string{"go.mod": ""}},
