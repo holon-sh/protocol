@@ -178,7 +178,7 @@ func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
 			return slices.Contains([]string{"pyproject.toml", "setup.py", "setup.cfg"}, path.Base(n)) || path.Ext(n) == ".txt" && strings.HasPrefix(path.Base(n), "requirements") ||
 				slices.Contains([]string{"uv.lock", "uv.toml", ".python-version"}, n)
 		}),
-		Open:    uvLocal.Match(manifest),
+		Open:    uvLocal.Match(stripTOMLComments(manifest)),
 		Install: [][]string{sync}, Dependencies: []string{".venv"}, Start: []string{".venv/bin/python", "-m", "holon.serve"},
 	}, nil
 }
@@ -187,7 +187,101 @@ func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
 // the ways that TOML can write one, or a dependency on a file.
 //
 // [uv's sources or workspace]: https://docs.astral.sh/uv/concepts/projects/dependencies/#dependency-sources
-var uvLocal = regexp.MustCompile(`(?s)uv\b.*\b(sources|workspace)["']?\s*[\].=]|@\s*file:`)
+var uvLocal = regexp.MustCompile(`(?s)uv\b.*\b(sources|workspace)["']?\s*[\].=]|(?i)@\s*file:`)
+
+// stripTOMLComments removes unquoted # comments from TOML 1.0 input (including single-line and multiline basic/literal
+// strings) so commented-out [tool.uv.sources] stanzas do not mark a project as Open.
+func stripTOMLComments(src []byte) []byte {
+	out := make([]byte, 0, len(src))
+	const (
+		stateNormal = iota
+		stateBasic
+		stateLiteral
+		stateMLBasic
+		stateMLLiteral
+		stateComment
+	)
+	state := stateNormal
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		switch state {
+		case stateComment:
+			if c == '\n' {
+				state = stateNormal
+				out = append(out, c)
+			}
+		case stateBasic:
+			out = append(out, c)
+			if c == '\\' && i+1 < len(src) {
+				i++
+				out = append(out, src[i])
+			} else if c == '"' || c == '\n' {
+				state = stateNormal
+			}
+		case stateLiteral:
+			out = append(out, c)
+			if c == '\'' || c == '\n' {
+				state = stateNormal
+			}
+		case stateMLBasic:
+			if c == '\\' && i+1 < len(src) {
+				out = append(out, c, src[i+1])
+				i++
+				continue
+			}
+			if c == '"' && i+2 < len(src) && src[i+1] == '"' && src[i+2] == '"' {
+				// Consume any 1-2 extra quotes belonging to the string content before the closing """.
+				j := i + 3
+				for j < len(src) && j < i+5 && src[j] == '"' {
+					j++
+				}
+				out = append(out, src[i:j]...)
+				i = j - 1
+				state = stateNormal
+				continue
+			}
+			out = append(out, c)
+		case stateMLLiteral:
+			if c == '\'' && i+2 < len(src) && src[i+1] == '\'' && src[i+2] == '\'' {
+				j := i + 3
+				for j < len(src) && j < i+5 && src[j] == '\'' {
+					j++
+				}
+				out = append(out, src[i:j]...)
+				i = j - 1
+				state = stateNormal
+				continue
+			}
+			out = append(out, c)
+		case stateNormal:
+			switch c {
+			case '#':
+				state = stateComment
+			case '"':
+				if i+2 < len(src) && src[i+1] == '"' && src[i+2] == '"' {
+					out = append(out, '"', '"', '"')
+					i += 2
+					state = stateMLBasic
+				} else {
+					out = append(out, c)
+					state = stateBasic
+				}
+			case '\'':
+				if i+2 < len(src) && src[i+1] == '\'' && src[i+2] == '\'' {
+					out = append(out, '\'', '\'', '\'')
+					i += 2
+					state = stateMLLiteral
+				} else {
+					out = append(out, c)
+					state = stateLiteral
+				}
+			default:
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
 
 func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	if other := keep([]string{"bun.lock", "bun.lockb", ".bun-version", "yarn.lock"}, func(n string) bool { return slices.Contains(files, n) }); len(other) > 0 {
@@ -198,7 +292,8 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		return Recipe{}, err
 	}
 	var manifest struct {
-		Dependencies, DevDependencies, OptionalDependencies, PeerDependencies, Overrides, Resolutions, PNPM any
+		Dependencies, DevDependencies, OptionalDependencies, PeerDependencies, Overrides, Resolutions any
+		PNPM                                                                                          json.RawMessage `json:"pnpm"`
 
 		PackageManager string            `json:"packageManager"`
 		Engines        map[string]string `json:"engines"`
@@ -247,12 +342,45 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	if manager != "npm" && manager != "pnpm" {
 		return Recipe{}, fmt.Errorf("package.json declares the package manager %s: Node.js projects install with npm or pnpm", manager)
 	}
+	var extraInputs []string
+	var pnpmRest any
+	pnpmOpen := false
+	if raw := bytes.TrimSpace(manifest.PNPM); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		var structured struct {
+			PatchedDependencies       map[string]string `json:"patchedDependencies"`
+			OnlyBuiltDependenciesFile string            `json:"onlyBuiltDependenciesFile"`
+		}
+		_ = json.Unmarshal(raw, &structured)
+		for _, p := range structured.PatchedDependencies {
+			cleaned := path.Clean(strings.TrimPrefix(p, "./"))
+			extraInputs = append(extraInputs, cleaned)
+			if !strings.HasPrefix(cleaned, "patches/") {
+				pnpmOpen = true
+			}
+		}
+		if structured.OnlyBuiltDependenciesFile != "" {
+			cleaned := path.Clean(strings.TrimPrefix(structured.OnlyBuiltDependenciesFile, "./"))
+			extraInputs = append(extraInputs, cleaned)
+			pnpmOpen = true
+		}
+		var rawMap map[string]any
+		if json.Unmarshal(raw, &rawMap) == nil {
+			delete(rawMap, "patchedDependencies")
+			delete(rawMap, "onlyBuiltDependenciesFile")
+			pnpmRest = rawMap
+		} else {
+			pnpmOpen = true
+		}
+	}
 	r := Recipe{
 		Inputs: keep(files, func(n string) bool {
 			return strings.HasPrefix(n, "patches/") ||
+				slices.Contains(extraInputs, n) ||
 				slices.Contains([]string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "binding.gyp", ".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpmfile.cjs"}, path.Base(n))
 		}),
-		Install: [][]string{{manager, "install"}}, Dependencies: []string{"node_modules"}, Start: []string{"node_modules/.bin/holon-serve"},
+		Install:      [][]string{{manager, "install"}},
+		Dependencies: []string{"node_modules"},
+		Start:        []string{"node_modules/.bin/holon-serve"},
 	}
 	if manifest.Scripts["build"] != "" {
 		r.Build = [][]string{{manager, "run", "build"}}
@@ -273,12 +401,13 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
 		"predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall",
 	}
-	r.Open = len(manifest.Workspaces) != 0 ||
+	r.Open = hasWorkspaces(manifest.Workspaces) ||
+		pnpmOpen ||
 		slices.ContainsFunc([]string{"pnpm-workspace.yaml", "binding.gyp", ".pnpmfile.cjs", ".pnpmfile.mjs"}, func(n string) bool { return slices.Contains(files, n) }) ||
 		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" }) ||
 		slices.ContainsFunc([]any{
 			manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies, manifest.PeerDependencies,
-			manifest.Overrides, manifest.Resolutions, manifest.PNPM,
+			manifest.Overrides, manifest.Resolutions, pnpmRest,
 		}, local)
 	if profile == Deployment && manager == "pnpm" {
 		// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
@@ -290,8 +419,26 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	return r, nil
 }
 
+func hasWorkspaces(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return false
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		return len(list) > 0
+	}
+	var obj struct {
+		Packages []string `json:"packages"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return len(obj.Packages) > 0
+	}
+	return true
+}
+
 var (
-	localURL = regexp.MustCompile(`(?i)^(file|link|workspace|portal|[a-z]):`)
+	localURL = regexp.MustCompile(`(?i)^(git\+file|file|link|workspace|portal|[a-z]):`)
 	anyURL   = regexp.MustCompile(`(?i)^(git\+)?[a-z]+:`)
 	archive  = regexp.MustCompile(`(?i)\.(tgz|tar|tar\.gz|tar\.bz2|tbz2?)$`)
 	// notPath is a range, a tag or an override's $name, user/repo on GitHub, or an override's $@scope/name.
@@ -304,6 +451,17 @@ var (
 func local(versions any) bool {
 	switch v := versions.(type) {
 	case string:
+		if len(v) >= 4 && strings.EqualFold(v[:4], "npm:") {
+			rest := v[4:]
+			search, offset := rest, 0
+			if strings.HasPrefix(search, "@") {
+				search, offset = search[1:], 1
+			}
+			if i := strings.IndexByte(search, '@'); i > 0 {
+				return local(rest[offset+i+1:])
+			}
+			return false
+		}
 		return localURL.MatchString(v) || !anyURL.MatchString(v) && (archive.MatchString(v) || !notPath.MatchString(v))
 	case map[string]any:
 		return slices.ContainsFunc(slices.Collect(maps.Values(v)), local)
