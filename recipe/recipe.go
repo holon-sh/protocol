@@ -273,8 +273,9 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
 		"predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall",
 	}
-	r.Open = len(manifest.Workspaces) != 0 ||
-		slices.ContainsFunc([]string{"pnpm-workspace.yaml", "binding.gyp", ".pnpmfile.cjs", ".pnpmfile.mjs"}, func(n string) bool { return slices.Contains(files, n) }) ||
+	workspace, _ := fs.ReadFile(source, "pnpm-workspace.yaml")
+	r.Open = len(manifest.Workspaces) != 0 || slices.Contains(files, "pnpm-workspace.yaml") && !pnpmSettings.Match(append(workspace, '\n')) ||
+		slices.ContainsFunc([]string{"binding.gyp", ".pnpmfile.cjs", ".pnpmfile.mjs"}, func(n string) bool { return slices.Contains(files, n) }) ||
 		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" }) ||
 		slices.ContainsFunc([]any{
 			manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies, manifest.PeerDependencies,
@@ -289,6 +290,12 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	}
 	return r, nil
 }
+
+// pnpmSettings matches a pnpm-workspace.yaml that declares no workspace. It has only [settings] that say which releases
+// pnpm takes from a registry and which of them may run scripts.
+//
+// [settings]: https://pnpm.io/settings
+var pnpmSettings = regexp.MustCompile(`^(#.*\n)*((minimumReleaseAge(Exclude)?|allowBuilds):.*\n(([ #]|- ).*\n|\r?\n)*)+$`)
 
 var (
 	localURL = regexp.MustCompile(`(?i)^(file|link|workspace|portal|[a-z]):`)
