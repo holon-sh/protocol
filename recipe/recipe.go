@@ -273,7 +273,8 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
 		"predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall",
 	}
-	r.Open = len(manifest.Workspaces) != 0 || pnpmLocal(source, files) ||
+	workspace, err := fs.ReadFile(source, "pnpm-workspace.yaml")
+	r.Open = len(manifest.Workspaces) != 0 || err == nil && !pnpmSettings.Match(append(workspace, '\n')) ||
 		slices.ContainsFunc([]string{"binding.gyp", ".pnpmfile.cjs", ".pnpmfile.mjs"}, func(n string) bool { return slices.Contains(files, n) }) ||
 		slices.ContainsFunc(scripts, func(script string) bool { return manifest.Scripts[script] != "" }) ||
 		slices.ContainsFunc([]any{
@@ -290,47 +291,11 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	return r, nil
 }
 
-// pnpmSettings are the settings of a pnpm-workspace.yaml that name nothing in the project. They decide which packages of
-// a registry an install takes, which of those may run scripts, where they go, and how pnpm writes down their versions. A
-// setting that is not here may name a file or a package of the project, as overrides and patchedDependencies do.
-var pnpmSettings = []string{
-	"minimumReleaseAge", "minimumReleaseAgeExclude", "minimumReleaseAgeIgnoreMissingTime", "minimumReleaseAgeStrict",
-	"trustPolicy", "trustPolicyExclude", "trustPolicyIgnoreAfter",
-	"allowBuilds", "dangerouslyAllowAllBuilds", "ignoredBuiltDependencies", "neverBuiltDependencies", "onlyBuiltDependencies", "strictDepBuilds",
-	"autoInstallPeers", "dedupePeerDependents", "ignoredOptionalDependencies", "peerDependencyRules", "strictPeerDependencies", "supportedArchitectures",
-	"hoist", "hoistPattern", "nodeLinker", "publicHoistPattern", "shamefullyHoist", "engineStrict", "saveExact", "savePrefix",
-}
-
-// pnpmLocal reports whether the project's pnpm-workspace.yaml, if it has one, may have an install read other files of the
-// project. pnpm keeps [its settings] there, so a project can have the file and be no workspace. Before 10.5, some versions
-// make a workspace of all packages below a file that names none, and more of them do so below an empty one.
+// pnpmSettings matches a pnpm-workspace.yaml that declares no workspace. It has only [settings] that say which releases
+// pnpm takes from a registry and which of them may run scripts.
 //
-// The file is read by its lines, for want of a YAML parser. Where the first key starts a line, so does each key beside it.
-// A line that starts with anything but a known setting, a comment, a list's item or a space may be a key in another form.
-//
-// [its settings]: https://pnpm.io/settings
-func pnpmLocal(source fs.FS, files []string) bool {
-	if !slices.Contains(files, "pnpm-workspace.yaml") {
-		return false
-	}
-	if slices.ContainsFunc(files, func(n string) bool {
-		return path.Dir(n) != "." && slices.Contains([]string{"package.json", "package.json5", "package.yaml"}, path.Base(n))
-	}) {
-		return true
-	}
-	workspace, _ := fs.ReadFile(source, "pnpm-workspace.yaml")
-	set := false
-	for _, line := range strings.FieldsFunc(string(workspace), func(r rune) bool { return r == '\n' || r == '\r' }) {
-		key, _, keyed := strings.Cut(line, ":")
-		switch {
-		case keyed && slices.Contains(pnpmSettings, key):
-			set = true
-		case line[0] != '#' && !(set && (line[0] == ' ' || strings.HasPrefix(line, "- "))):
-			return true
-		}
-	}
-	return !set
-}
+// [settings]: https://pnpm.io/settings
+var pnpmSettings = regexp.MustCompile(`^(#.*\n)*((minimumReleaseAge(Exclude)?|allowBuilds):.*\n(([ #]|- ).*\n|\r?\n)*)+$`)
 
 var (
 	localURL = regexp.MustCompile(`(?i)^(file|link|workspace|portal|[a-z]):`)
