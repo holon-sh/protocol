@@ -20,46 +20,40 @@ import (
 type Profile int
 
 const (
-	// Development installs what the project declares, development dependencies included.
+	// Development prepares an app inside a live dev pod or local checkout.
 	Development Profile = iota
-	// Deployment holds uv and pnpm to the project's lockfile, which npm may still go beyond, and has Prune remove what only
-	// a build needs.
+	// Deployment prepares an app for an immutable production image.
 	Deployment
 )
 
-type Recipe struct {
-	Install [][]string
-	// Dependencies are the directories Install fills. They change less often than the rest of a project, so a
-	// frozen image keeps them in a layer of their own.
-	Dependencies []string
-	// Build builds the app's page.
-	Build [][]string
-	// Serve serves the app's page from its development server while the app is developed, in place of Build. The
-	// command is there only once Install has run, and only if the holon-ui that the project installs has one.
-	Serve []string
-	// Page are the files and directories that only the page is made from. An app runs on through a change to them.
-	Page []string
-	// Compile builds the server of an app that starts from a binary. It runs on every reload and every build, after
-	// Build, because a server may embed the page.
-	Compile [][]string
-	// Prune removes what a deployment does not run. It is the last thing done to a source directory before it is
-	// frozen, so what it removes is still there for every step before.
-	Prune [][]string
-	// Start starts the app.
-	Start []string
-	// Hook is the app's pre-deploy hook, if it has one.
-	Hook []string
-}
+type Language string
 
-// Generated are the directories that the CLI adds to a source overlay: its tooling with what it read from the app, the
-// clients of a TypeScript server and of a page, and those of a Go server in holon or of a Python server in holon_apps.
-// What they hold is no part of the project.
-var Generated = []string{".holon", "generated/holon-sh", "generated/holon-ui", "holon", "holon_apps"}
+const (
+	LanguagePython Language = "python"
+	LanguageNode   Language = "node"
+	LanguageGo     Language = "go"
+)
+
+type Recipe struct {
+	Language     Language
+	Toolchain    string
+	NodeManager  string
+	NodeLocked   bool
+	Install      [][]string
+	Dependencies []string
+	Build        [][]string
+	Serve        []string
+	Page         []string
+	Compile      [][]string
+	PrunePaths   []string
+	Start        []string
+	Hook         []string
+}
 
 var entries = []string{"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go"}
 
-// Read returns the recipe of the app in source: its project's, after the step that selects the project's Node, and with
-// the start of its one server entry. The entry's language picks the toolchain, whatever manifests are beside it.
+// Read returns the recipe of the app in source, with the start of its one server entry. The entry's language picks the
+// toolchain, whatever manifests are beside it.
 func Read(source fs.FS, profile Profile) (Recipe, error) {
 	files, err := list(source)
 	if err != nil {
@@ -70,7 +64,7 @@ func Read(source fs.FS, profile Profile) (Recipe, error) {
 	if len(found) == 1 {
 		language = path.Ext(found[0])
 	}
-	r, err := project(source, files, language, profile)
+	r, err := project(source, files, language, profile, profile == Development)
 	if err != nil {
 		return Recipe{}, err
 	}
@@ -80,8 +74,6 @@ func Read(source fs.FS, profile Profile) (Recipe, error) {
 	if len(r.Compile) == 0 {
 		r.Start = append(r.Start, found[0])
 	}
-	// fnm selects the Node the project names before anything runs on it.
-	r.Install = append([][]string{{"fnm", "use", "--install-if-missing"}}, r.Install...)
 	return r, nil
 }
 
@@ -92,41 +84,60 @@ func Project(source fs.FS, profile Profile) (Recipe, error) {
 	if err != nil {
 		return Recipe{}, err
 	}
-	return project(source, files, "", profile)
+	return project(source, files, "", profile, false)
 }
 
-func list(source fs.FS) (files []string, err error) {
-	err = fs.WalkDir(source, ".", func(name string, entry fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case slices.Contains(Generated, name):
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-		case !entry.IsDir():
-			files = append(files, name)
+func list(source fs.FS) ([]string, error) {
+	rootEntries, err := fs.ReadDir(source, ".")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	hasSrcDir := false
+	for _, entry := range rootEntries {
+		if entry.IsDir() {
+			hasSrcDir = hasSrcDir || entry.Name() == "src"
+			continue
 		}
-		return nil
-	})
-	return files, err
+		files = append(files, entry.Name())
+	}
+	if !hasSrcDir {
+		return files, nil
+	}
+	srcEntries, err := fs.ReadDir(source, "src")
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range srcEntries {
+		if !entry.IsDir() {
+			files = append(files, "src/"+entry.Name())
+		}
+	}
+	return files, nil
 }
 
 // project reads the recipe of a project whose server is written in language, a file extension, or is not known.
-func project(source fs.FS, files []string, language string, profile Profile) (Recipe, error) {
+func project(source fs.FS, files []string, language string, profile Profile, devPod bool) (Recipe, error) {
 	hooks, err := hookartifact.Discover(source)
 	if err != nil {
 		return Recipe{}, err
 	}
+	hasNodeHook := slices.ContainsFunc(hooks, func(h protocol.Hook) bool { return h.Runtime == "node" })
+	hasPythonHook := slices.ContainsFunc(hooks, func(h protocol.Hook) bool { return h.Runtime == "python" })
+
 	var r Recipe
 	python := keep([]string{"pyproject.toml", "requirements.txt", "poetry.lock", "pdm.lock", "uv.lock"}, func(n string) bool { return slices.Contains(files, n) })
 	switch {
 	case len(python) > 0 && (language == ".py" || language == ""):
-		r, err = uv(source, files, python, profile)
+		r, err = uv(source, files, python, devPod)
 	case slices.Contains(files, "go.mod") && (language == ".go" || language == ""):
-		// The build fetches the modules it needs, so there is nothing to install.
 		const server = ".holon/server"
-		r = Recipe{Compile: [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", server, "."}}, Start: []string{server}}
+		r = Recipe{
+			Language:  LanguageGo,
+			Toolchain: protocol.ToolchainGo,
+			Compile:   [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", server, "."}},
+			Start:     []string{server},
+		}
 	case language == ".py", language == ".go", !slices.Contains(files, "package.json"):
 		return Recipe{}, errors.New("found neither go.mod, package.json nor pyproject.toml")
 	}
@@ -138,13 +149,30 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 		if err != nil {
 			return Recipe{}, err
 		}
-		if r.Start == nil {
-			r.Start = page.Start
-		} else if profile == Deployment && !slices.ContainsFunc(hooks, func(h protocol.Hook) bool { return h.Runtime == "node" }) {
-			page.Prune = append(page.Prune, []string{"rm", "-rf", "node_modules"})
+		if r.Language == "" {
+			r.Language, r.Toolchain, r.Start = LanguageNode, protocol.ToolchainPyNode, page.Start
+		} else if profile == Deployment && !hasNodeHook {
+			page.PrunePaths = []string{"node_modules"}
 		}
-		r.Install, r.Dependencies, r.Build, r.Prune = append(r.Install, page.Install...), append(r.Dependencies, page.Dependencies...), page.Build, page.Prune
-		r.Serve, r.Page = page.Serve, page.Page
+		r.NodeManager, r.NodeLocked = page.NodeManager, page.NodeLocked
+		r.Install, r.Dependencies = append(r.Install, page.Install...), append(r.Dependencies, page.Dependencies...)
+		r.Build, r.PrunePaths, r.Serve, r.Page = page.Build, page.PrunePaths, page.Serve, page.Page
+	}
+	if hasPythonHook {
+		switch r.Language {
+		case LanguageGo:
+			return Recipe{}, errors.New("Go apps cannot run Python lifecycle hooks")
+		case LanguageNode:
+			if !slices.Contains(files, "pyproject.toml") || !slices.Contains(files, "uv.lock") {
+				return Recipe{}, errors.New("Python lifecycle hooks require pyproject.toml and uv.lock")
+			}
+			py, err := uv(source, files, python, devPod)
+			if err != nil {
+				return Recipe{}, err
+			}
+			r.Install = append(r.Install, py.Install...)
+			r.Dependencies = append(r.Dependencies, py.Dependencies...)
+		}
 	}
 	if i := slices.IndexFunc(hooks, func(h protocol.Hook) bool { return h.Event == "pre-deploy" }); i >= 0 {
 		r.Hook = hookartifact.Command(hooks[i])
@@ -152,19 +180,23 @@ func project(source fs.FS, files []string, language string, profile Profile) (Re
 	return r, nil
 }
 
-func uv(source fs.FS, files, found []string, profile Profile) (Recipe, error) {
+func uv(source fs.FS, files, found []string, devPod bool) (Recipe, error) {
 	if !slices.Contains(files, "uv.lock") {
 		return Recipe{}, fmt.Errorf("found %s but no uv.lock: Python projects install with uv from a pyproject.toml and its uv.lock", strings.Join(found, ", "))
-	}
-	sync := []string{"uv", "sync"}
-	if profile == Deployment {
-		sync = append(sync, "--locked", "--no-dev")
 	}
 	if _, err := fs.Stat(source, "pyproject.toml"); err != nil {
 		return Recipe{}, err
 	}
+	sync := []string{"uv", "sync", "--locked", "--no-dev"}
+	if devPod {
+		sync = append(sync, "--no-install-workspace")
+	}
 	return Recipe{
-		Install: [][]string{sync}, Dependencies: []string{".venv"}, Start: []string{".venv/bin/python", "-m", "holon.serve"},
+		Language:     LanguagePython,
+		Toolchain:    protocol.ToolchainPyNode,
+		Install:      [][]string{sync},
+		Dependencies: []string{".venv"},
+		Start:        []string{".venv/bin/python", "-m", "holon.serve"},
 	}, nil
 }
 
@@ -223,12 +255,33 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 	if manager != "npm" && manager != "pnpm" {
 		return Recipe{}, fmt.Errorf("package.json declares the package manager %s: Node.js projects install with npm or pnpm", manager)
 	}
+	var locked bool
+	var install []string
+	switch manager {
+	case "pnpm":
+		locked = slices.Contains(files, "pnpm-lock.yaml")
+		if locked {
+			install = []string{"pnpm", "install", "--frozen-lockfile"}
+		} else {
+			install = []string{"pnpm", "install"}
+		}
+	default:
+		locked = slices.Contains(files, "package-lock.json") || slices.Contains(files, "npm-shrinkwrap.json")
+		if profile == Deployment && locked {
+			install = []string{"npm", "ci"}
+		} else {
+			install = []string{"npm", "install"}
+		}
+	}
 	r := Recipe{
-		Install: [][]string{{manager, "install"}}, Dependencies: []string{"node_modules"}, Start: []string{"node_modules/.bin/holon-serve"},
+		NodeManager:  manager,
+		NodeLocked:   locked,
+		Install:      [][]string{install},
+		Dependencies: []string{"node_modules"},
+		Start:        []string{"node_modules/.bin/holon-serve"},
 	}
 	if manifest.Scripts["build"] != "" {
 		r.Build = [][]string{{manager, "run", "build"}}
-		// holon-ui's Vite plugin builds the page from ui, with the client the CLI generates for it.
 		configs := keep(files, func(n string) bool { return strings.HasPrefix(n, "vite.config.") })
 		if profile == Development && slices.ContainsFunc(configs, func(n string) bool {
 			config, _ := fs.ReadFile(source, n)
@@ -238,11 +291,7 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		}
 	}
 	if profile == Deployment && manager == "pnpm" {
-		// pnpm stamps these two with the time of the install, and a frozen image is the same for the same source.
-		r.Prune = [][]string{{"rm", "-f", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}}
-		if slices.Contains(files, "pnpm-lock.yaml") {
-			r.Install = [][]string{{"pnpm", "install", "--frozen-lockfile"}}
-		}
+		r.PrunePaths = []string{"node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}
 	}
 	return r, nil
 }
