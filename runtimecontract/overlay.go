@@ -1,21 +1,41 @@
 package runtimecontract
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/holon-sh/protocol"
 )
 
 const (
-	ReloadPath       = "/.holon/reload"
-	OverlayFileEnv   = "HOLON_OVERLAY_FILE"
-	OverlayMediaType = "application/vnd.holon.source-overlay.v0.tar+zstd"
+	ReloadPath = "/.holon/reload"
+	// SessionEnv names the environment variable holding the development session name in an app container.
+	SessionEnv = "HOLON_SESSION"
+	// OverlayFileEnv names the mounted file holding the pod's [OverlayRecord].
+	OverlayFileEnv = "HOLON_OVERLAY_FILE"
+	// OverlayRegistryEnv pins the registry origin for a standby pod that latches its [OverlayClaim] on first reload or build.
+	OverlayRegistryEnv = "HOLON_OVERLAY_REGISTRY"
+	OverlayMediaType   = "application/vnd.holon.source-overlay.v0.tar+zstd"
 	// RegistryTokenHeader carries the registry token of one reload or build: the pod reads the overlay with it and
 	// writes what the request makes, and keeps it no longer than the request.
 	RegistryTokenHeader = "X-Holon-Registry-Token"
+	// OverlayClaimHeader carries a base64url-encoded [OverlayClaim] that binds a standby pod on its first reload or build.
+	OverlayClaimHeader = "X-Holon-Overlay-Claim"
 	// PageAnnotation marks the manifest of a save whose page the pod builds.
 	PageAnnotation = "sh.holon.source.page"
 	// MountAnnotation holds the Mount of the save that a manifest records.
 	MountAnnotation = "sh.holon.source.mount"
+
+	maxOverlayClaimBytes = 16 << 10
 )
+
+var overlayTagPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
 
 // WhiteoutPrefix begins the name of an entry that removes a file from the overlay below it, as in an [image layer]:
 // the entry docs/.wh.old.md of an overlay that lies over a Base removes docs/old.md, and all below it.
@@ -67,4 +87,92 @@ func (r OverlayRecord) Location() *url.URL {
 		return nil
 	}
 	return base.JoinPath("v2", r.Repository)
+}
+
+// OverlayClaim binds a standby pod to one session app on its first reload or build.
+type OverlayClaim struct {
+	Overlay OverlayRecord     `json:"overlay"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+// OverlayRegistryOrigin parses raw as an http or https registry origin without userinfo, path, query, or fragment.
+func OverlayRegistryOrigin(raw string) *url.URL {
+	if strings.ContainsAny(raw, "?#") {
+		return nil
+	}
+	base, err := url.Parse(raw)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
+		strings.HasSuffix(base.Host, ":") || base.User != nil || (base.Path != "" && base.Path != "/") {
+		return nil
+	}
+	return &url.URL{Scheme: base.Scheme, Host: strings.ToLower(base.Host)}
+}
+
+// EncodeOverlayClaim validates claim and encodes it for [OverlayClaimHeader].
+func EncodeOverlayClaim(claim OverlayClaim) (string, error) {
+	if err := claim.validate(); err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(claim)
+	if err != nil {
+		return "", err
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(data)
+	if len(encoded) > maxOverlayClaimBytes {
+		return "", errors.New("overlay claim exceeds size limit")
+	}
+	return encoded, nil
+}
+
+// ParseOverlayClaim decodes and validates an [OverlayClaimHeader] value.
+func ParseOverlayClaim(raw string) (OverlayClaim, error) {
+	if raw == "" || len(raw) > maxOverlayClaimBytes {
+		return OverlayClaim{}, errors.New("invalid " + OverlayClaimHeader)
+	}
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return OverlayClaim{}, errors.New("invalid " + OverlayClaimHeader)
+	}
+	var claim OverlayClaim
+	if err := protocol.DecodeJSONNonNull(data, &claim); err != nil {
+		return OverlayClaim{}, err
+	}
+	if err := claim.validate(); err != nil {
+		return OverlayClaim{}, err
+	}
+	return claim, nil
+}
+
+// SameBinding reports whether c and other bind the same overlay identity and child environment, ignoring renewable
+// overlay pull tokens.
+func (c OverlayClaim) SameBinding(other OverlayClaim) bool {
+	left, right := OverlayRegistryOrigin(c.Overlay.Registry), OverlayRegistryOrigin(other.Overlay.Registry)
+	return left != nil && right != nil && *left == *right &&
+		c.Overlay.Repository == other.Overlay.Repository &&
+		c.Overlay.Tag == other.Overlay.Tag &&
+		maps.Equal(c.Env, other.Env)
+}
+
+func (c OverlayClaim) validate() error {
+	if OverlayRegistryOrigin(c.Overlay.Registry) == nil ||
+		!protocol.ValidRepository(c.Overlay.Repository) ||
+		!overlayTagPattern.MatchString(c.Overlay.Tag) ||
+		c.Overlay.Token == "" || strings.ContainsAny(c.Overlay.Token, " \t\x00\r\n") {
+		return errors.New("invalid overlay record")
+	}
+	for name, value := range c.Env {
+		var ok bool
+		switch name {
+		case SessionEnv:
+			ok = protocol.ValidSessionName(value)
+		case protocol.OTELServiceNameEnv:
+			ok = protocol.ValidAppName(value)
+		case protocol.OTELResourceAttributesEnv:
+			ok = value != "" && protocol.ValidInputValue(value)
+		}
+		if !ok {
+			return fmt.Errorf("invalid claim env %q", name)
+		}
+	}
+	return nil
 }
