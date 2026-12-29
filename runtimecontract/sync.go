@@ -1,6 +1,7 @@
 package runtimecontract
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -110,10 +111,7 @@ func ParseCheckpointClaim(raw string) (CheckpointClaim, error) {
 		return CheckpointClaim{}, errors.New("invalid " + CheckpointClaimHeader)
 	}
 	var claim CheckpointClaim
-	if err := protocol.DecodeJSONNonNull(data, &claim); err != nil {
-		return CheckpointClaim{}, err
-	}
-	if err := claim.validate(); err != nil {
+	if err := cmp.Or(protocol.DecodeJSONNonNull(data, &claim), claim.validate()); err != nil {
 		return CheckpointClaim{}, err
 	}
 	return claim, nil

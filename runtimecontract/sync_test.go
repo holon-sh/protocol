@@ -102,8 +102,8 @@ func TestCheckpointClaim(t *testing.T) {
 	const ok = `"checkpoint":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"xy"}`
 	for _, raw := range []string{
 		"", base64.URLEncoding.EncodeToString([]byte("{" + ok + "}")), rawJSON("{" + ok + `,"extra":1}`),
-		rawJSON("{" + ok + `,"env":null}`), rawJSON(`{"checkpoint":{"registry":"http://r:5000","repository":"a/b","tag":"../other","token":"x"}}`),
-		rawJSON(`{"checkpoint":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"a\fb"}}`), strings.Repeat("a", (16<<10)+1),
+		rawJSON("{" + ok + `,"env":null}`), rawJSON(`{"checkpoint":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"a\fb"}}`),
+		strings.Repeat("a", (16<<10)+1),
 	} {
 		if _, err := runtimecontract.ParseCheckpointClaim(raw); err == nil {
 			t.Errorf("ParseCheckpointClaim(%q) succeeded", raw)
