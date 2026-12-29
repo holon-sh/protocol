@@ -308,13 +308,15 @@ func populatePythonEnv(plan *Plan, tree runtimecontract.TreeManifest, userFS fs.
 		mp := dir + "/pyproject.toml"
 		if e, ok := tree.Files[mp]; ok && e.Kind != runtimecontract.KindDir {
 			memberManifestDirs = append(memberManifestDirs, dir)
-			if data, err := fs.ReadFile(userFS, mp); err == nil {
-				if sub, err := parsePyproject(data); err == nil {
-					for _, sp := range sub.SourcePaths {
-						resolved := path.Clean(path.Join(dir, sp))
-						if resolved != "" && resolved != "." && !strings.HasPrefix(resolved, "/") && resolved != ".." && !strings.HasPrefix(resolved, "../") {
-							sourcePaths = append(sourcePaths, resolved)
-						}
+			data, err := fs.ReadFile(userFS, mp)
+			if err != nil {
+				return err
+			}
+			if sub, err := parsePyproject(data); err == nil {
+				for _, sp := range sub.SourcePaths {
+					resolved := path.Clean(path.Join(dir, sp))
+					if resolved != "" && resolved != "." && !strings.HasPrefix(resolved, "/") && resolved != ".." && !strings.HasPrefix(resolved, "../") {
+						sourcePaths = append(sourcePaths, resolved)
 					}
 				}
 			}
@@ -387,7 +389,10 @@ func computePythonDepKey(files map[string]runtimecontract.FileEntry, pyVer strin
 	writeDepString(h, "files")
 	for _, p := range depFiles {
 		if e, ok := files[p]; ok {
-			writeDepEntry(h, p, e)
+			if e.Kind == runtimecontract.KindDir && hasChildEntry(files, p) {
+				continue
+			}
+			writeDepEntry(h, p, e, files, isIgnoredWorkspaceDir)
 		}
 	}
 
@@ -491,7 +496,7 @@ func planNode(plan *Plan, tree runtimecontract.TreeManifest, userFS fs.FS, allDi
 		}
 	case "npm":
 		locked = hasFile("package-lock.json") || hasFile("npm-shrinkwrap.json")
-		if profile == Deployment && hasFile("package-lock.json") {
+		if profile == Deployment && locked {
 			install = []string{"npm", "ci"}
 		} else {
 			install = []string{"npm", "install"}
@@ -499,10 +504,12 @@ func planNode(plan *Plan, tree runtimecontract.TreeManifest, userFS fs.FS, allDi
 	}
 
 	var wsGlobs []string
-	if hasFile("pnpm-workspace.yaml") {
-		if wsData, err := fs.ReadFile(userFS, "pnpm-workspace.yaml"); err == nil {
-			wsGlobs = parsePNPMWorkspace(wsData)
+	if manager == "pnpm" && hasFile("pnpm-workspace.yaml") {
+		wsData, err := fs.ReadFile(userFS, "pnpm-workspace.yaml")
+		if err != nil {
+			return err
 		}
+		wsGlobs = parsePNPMWorkspace(wsData)
 	} else {
 		wsGlobs = parsePackageJSONWorkspaces(manifest.Workspaces)
 	}
@@ -515,11 +522,13 @@ func planNode(plan *Plan, tree runtimecontract.TreeManifest, userFS fs.FS, allDi
 		pkgPath := dir + "/package.json"
 		if hasFile(pkgPath) {
 			members = append(members, dir)
-			if memberData, err := fs.ReadFile(userFS, pkgPath); err == nil {
-				var memberManifest packageJSONManifest
-				if err := json.Unmarshal(memberData, &memberManifest); err == nil {
-					fileDeps = append(fileDeps, extractNodeFileDeps(dir, memberManifest)...)
-				}
+			memberData, err := fs.ReadFile(userFS, pkgPath)
+			if err != nil {
+				return err
+			}
+			var memberManifest packageJSONManifest
+			if err := json.Unmarshal(memberData, &memberManifest); err == nil {
+				fileDeps = append(fileDeps, extractNodeFileDeps(dir, memberManifest)...)
 			}
 		}
 	}
@@ -547,12 +556,22 @@ func planNode(plan *Plan, tree runtimecontract.TreeManifest, userFS fs.FS, allDi
 			}
 		}
 		slices.Sort(configs)
-		if profile == Development && slices.ContainsFunc(configs, func(n string) bool {
-			config, _ := fs.ReadFile(userFS, n)
-			return bytes.Contains(config, []byte("holon-ui/vite"))
-		}) {
-			plan.Serve = []string{"node_modules/.bin/holon-ui-dev"}
-			plan.PageInputs = append([]string{"ui", "generated/holon-ui"}, configs...)
+		if profile == Development {
+			hasViteUI := false
+			for _, n := range configs {
+				config, err := fs.ReadFile(userFS, n)
+				if err != nil {
+					return err
+				}
+				if bytes.Contains(config, []byte("holon-ui/vite")) {
+					hasViteUI = true
+					break
+				}
+			}
+			if hasViteUI {
+				plan.Serve = []string{"node_modules/.bin/holon-ui-dev"}
+				plan.PageInputs = append([]string{"ui", "generated/holon-ui"}, configs...)
+			}
 		}
 	}
 
@@ -650,7 +669,10 @@ func computeNodeDepKey(files map[string]runtimecontract.FileEntry, manager strin
 	writeDepString(h, "files")
 	for _, p := range depFiles {
 		if e, ok := files[p]; ok {
-			writeDepEntry(h, p, e)
+			if e.Kind == runtimecontract.KindDir && hasChildEntry(files, p) {
+				continue
+			}
+			writeDepEntry(h, p, e, files, isInsideNodeModules)
 		}
 	}
 
@@ -663,7 +685,54 @@ func computeNodeDepKey(files map[string]runtimecontract.FileEntry, manager strin
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
-func writeDepEntry(w io.Writer, p string, e runtimecontract.FileEntry) {
+func hasChildEntry(files map[string]runtimecontract.FileEntry, dir string) bool {
+	prefix := dir + "/"
+	for p := range files {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveDepSymlink(files map[string]runtimecontract.FileEntry, start string) (string, bool) {
+	var stack []string
+	queue := strings.Split(start, "/")
+	hops := 0
+	for len(queue) > 0 {
+		seg := queue[0]
+		queue = queue[1:]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) == 0 {
+				return "", false
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		candidate := seg
+		if len(stack) > 0 {
+			candidate = strings.Join(stack, "/") + "/" + seg
+		}
+		if node, ok := files[candidate]; ok && node.Kind == runtimecontract.KindSymlink {
+			hops++
+			if hops > 40 {
+				return "", false
+			}
+			queue = append(strings.Split(node.Target, "/"), queue...)
+			continue
+		}
+		stack = append(stack, seg)
+	}
+	if len(stack) == 0 {
+		return "", false
+	}
+	return strings.Join(stack, "/"), true
+}
+
+func writeDepEntry(w io.Writer, p string, e runtimecontract.FileEntry, files map[string]runtimecontract.FileEntry, ignore func(string) bool) {
 	writeDepString(w, p)
 	writeDepUint64(w, uint64(e.Kind))
 	switch e.Kind {
@@ -675,6 +744,43 @@ func writeDepEntry(w io.Writer, p string, e runtimecontract.FileEntry) {
 		writeDepUint64(w, uint64(e.NormalizedPerm()))
 	case runtimecontract.KindSymlink:
 		writeDepString(w, e.Target)
+		resolved, ok := resolveDepSymlink(files, p)
+		if !ok {
+			return
+		}
+		if te, exists := files[resolved]; exists && te.Kind == runtimecontract.KindFile {
+			writeDepString(w, "resolved-file")
+			writeDepString(w, resolved)
+			writeDepUint64(w, uint64(te.NormalizedPerm()))
+			writeDepString(w, te.Digest)
+			writeDepUint64(w, uint64(te.Size))
+			return
+		}
+		prefix := resolved + "/"
+		var subPaths []string
+		for sp := range files {
+			if strings.HasPrefix(sp, prefix) && (ignore == nil || !ignore(sp)) {
+				subPaths = append(subPaths, sp)
+			}
+		}
+		if len(subPaths) > 0 {
+			slices.Sort(subPaths)
+			writeDepString(w, "resolved-tree")
+			writeDepUint64(w, uint64(len(subPaths)))
+			for _, sp := range subPaths {
+				se := files[sp]
+				if se.Kind == runtimecontract.KindDir && hasChildEntry(files, sp) {
+					continue
+				}
+				writeDepString(w, sp)
+				writeDepUint64(w, uint64(se.Kind))
+				if se.Kind == runtimecontract.KindFile {
+					writeDepUint64(w, uint64(se.NormalizedPerm()))
+					writeDepString(w, se.Digest)
+					writeDepUint64(w, uint64(se.Size))
+				}
+			}
+		}
 	}
 }
 
@@ -904,7 +1010,23 @@ func treeFromFS(source fs.FS) (runtimecontract.TreeManifest, func(string) (io.Re
 		if !ok {
 			return nil, fs.ErrNotExist
 		}
-		return source.Open(p)
+		f, err := source.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(f)
+		closeErr := f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		sum := sha256.Sum256(data)
+		if got := "sha256:" + hex.EncodeToString(sum[:]); got != digest {
+			return nil, fmt.Errorf("source file %s changed during planning", p)
+		}
+		return io.NopCloser(bytes.NewReader(data)), nil
 	}
 	return runtimecontract.TreeManifest{Files: files}, openBlob, nil
 }

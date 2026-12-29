@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -255,12 +256,45 @@ func parseLeadingInt(seg string) (int, error) {
 }
 
 func matchesAllSpecs(specs []pep440Spec, major, minor int) bool {
+	minPatch, maxPatch := 0, math.MaxInt
+	var excluded map[int]bool
 	for _, s := range specs {
 		if !s.matches(major, minor) {
 			return false
 		}
+		if s.epoch == 0 && s.hasMin && s.major == major && s.minor == minor && s.hasPatch && !s.wildcard {
+			switch s.op {
+			case "==", "===":
+				minPatch = max(minPatch, s.patch)
+				maxPatch = min(maxPatch, s.patch)
+			case ">=", "~=":
+				minPatch = max(minPatch, s.patch)
+			case ">":
+				if s.patch == math.MaxInt {
+					return false
+				}
+				minPatch = max(minPatch, s.patch+1)
+			case "<=":
+				maxPatch = min(maxPatch, s.patch)
+			case "<":
+				maxPatch = min(maxPatch, s.patch-1)
+			case "!=":
+				if excluded == nil {
+					excluded = map[int]bool{}
+				}
+				excluded[s.patch] = true
+			}
+		}
 	}
-	return true
+	for p := minPatch; p <= maxPatch; p++ {
+		if !excluded[p] {
+			return true
+		}
+		if p == math.MaxInt {
+			break
+		}
+	}
+	return false
 }
 
 func (s pep440Spec) matches(cMaj, cMin int) bool {

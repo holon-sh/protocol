@@ -1101,3 +1101,109 @@ func sourceOf(files map[string]string) fstest.MapFS {
 	}
 	return source
 }
+
+func TestHardenedBoundsAndDepKeyInvariants(t *testing.T) {
+	// 1. Truncated trailing CR in pyproject.toml returns parse error instead of panicking.
+	crTree, crOpen := makeTree(map[string]string{
+		"pyproject.toml": "[project]\nname='x'\r",
+		"uv.lock":        "version = 1\n",
+		"server.py":      "",
+	}, nil, nil)
+	if _, err := recipe.PlanTree(crTree, crOpen, recipe.Development); err == nil {
+		t.Error("expected parse error for trailing bare CR in pyproject.toml")
+	}
+
+	// 2. Out-of-range \U unicode escape (> utf8.MaxRune) rejected cleanly.
+	uTree, uOpen := makeTree(map[string]string{
+		"pyproject.toml": "[project]\nname=\"\\U00110000\"\n",
+		"uv.lock":        "version = 1\n",
+		"server.py":      "",
+	}, nil, nil)
+	if _, err := recipe.PlanTree(uTree, uOpen, recipe.Development); err == nil {
+		t.Error("expected parse error for unicode escape > MaxRune")
+	}
+
+	// 3. Unsatisfiable PEP 440 patch bounds rejected by SelectPythonVersion.
+	if v, err := recipe.SelectPythonVersion("", ">=3.14.5,<=3.14.4"); err == nil {
+		t.Errorf("SelectPythonVersion(>=3.14.5,<=3.14.4) = %q, want error", v)
+	}
+	if v, err := recipe.SelectPythonVersion("", "==3.14.2,!=3.14.2"); err == nil {
+		t.Errorf("SelectPythonVersion(==3.14.2,!=3.14.2) = %q, want error", v)
+	}
+
+	// 4. Shrinkwrap-locked npm deployment uses npm ci, and explicit npm ignores pnpm-workspace.yaml.
+	swFiles := map[string]string{
+		"package.json":         `{"packageManager":"npm@10.9.0","workspaces":["packages/*"]}`,
+		"npm-shrinkwrap.json":  `{}`,
+		"pnpm-workspace.yaml":  "onlyBuiltDependencies:\n  - esbuild\n",
+		"src/server.ts":        "",
+		"packages/a/package.json": `{"name":"@app/a"}`,
+	}
+	swTree, swOpen := makeTree(swFiles, nil, nil)
+	swPlan, err := recipe.PlanTree(swTree, swOpen, recipe.Deployment)
+	if err != nil {
+		t.Fatalf("PlanTree shrinkwrap npm: %v", err)
+	}
+	if !reflect.DeepEqual(swPlan.NodeInstall, []string{"npm", "ci"}) {
+		t.Errorf("shrinkwrap NodeInstall = %v, want [npm ci]", swPlan.NodeInstall)
+	}
+	if !reflect.DeepEqual(swPlan.NodeMembers, []string{"packages/a"}) {
+		t.Errorf("explicit npm NodeMembers = %v, want [packages/a]", swPlan.NodeMembers)
+	}
+
+	// 5. openBlob read errors on dependency manifests propagate instead of producing partial DepKeys.
+	errOpen := func(string) (io.ReadCloser, error) {
+		return nil, fs.ErrPermission
+	}
+	if _, err := recipe.PlanTree(swTree, errOpen, recipe.Development); err == nil {
+		t.Error("expected PlanTree to propagate openBlob error")
+	}
+
+	// 6. PlanFS and file-only PlanTree produce identical DepKeys for local path dependencies.
+	localPy := map[string]string{
+		"pyproject.toml":             "[project]\nname='app'\nrequires-python='>=3.14'\n[tool.uv.sources.lib]\npath='libs/x'\n",
+		"uv.lock":                    "version = 1\n",
+		"server.py":                  "",
+		"libs/x/pyproject.toml":      "[project]\nname='x'\n",
+		"libs/x/x/__init__.py":       "V = 1\n",
+	}
+	fsPlan, err := recipe.PlanFS(sourceOf(localPy), recipe.Development)
+	if err != nil {
+		t.Fatalf("PlanFS localPy: %v", err)
+	}
+	trPy, opPy := makeTree(localPy, nil, nil)
+	treePlan, err := recipe.PlanTree(trPy, opPy, recipe.Development)
+	if err != nil {
+		t.Fatalf("PlanTree localPy: %v", err)
+	}
+	if fsPlan.PythonDepKey != treePlan.PythonDepKey {
+		t.Errorf("PlanFS PythonDepKey %s != PlanTree PythonDepKey %s", fsPlan.PythonDepKey, treePlan.PythonDepKey)
+	}
+
+	// 7. Symlinked dependency input (.npmrc -> shared/npmrc) changes NodeDepKey when target changes.
+	symTree1, symOpen1 := makeTree(map[string]string{
+		"package.json":      `{}`,
+		"package-lock.json": `{}`,
+		"src/server.ts":     "",
+		"shared/npmrc":      "registry=https://one.example/\n",
+	}, nil, nil)
+	symTree1.Files[".npmrc"] = runtimecontract.FileEntry{Kind: runtimecontract.KindSymlink, Mode: 0o777, Target: "shared/npmrc"}
+	symTree2, symOpen2 := makeTree(map[string]string{
+		"package.json":      `{}`,
+		"package-lock.json": `{}`,
+		"src/server.ts":     "",
+		"shared/npmrc":      "registry=https://two.example/\n",
+	}, nil, nil)
+	symTree2.Files[".npmrc"] = runtimecontract.FileEntry{Kind: runtimecontract.KindSymlink, Mode: 0o777, Target: "shared/npmrc"}
+	p1, err := recipe.PlanTree(symTree1, symOpen1, recipe.Development)
+	if err != nil {
+		t.Fatalf("PlanTree sym1: %v", err)
+	}
+	p2, err := recipe.PlanTree(symTree2, symOpen2, recipe.Development)
+	if err != nil {
+		t.Fatalf("PlanTree sym2: %v", err)
+	}
+	if p1.NodeDepKey == p2.NodeDepKey {
+		t.Errorf("changing symlinked .npmrc target did not change NodeDepKey: %s", p1.NodeDepKey)
+	}
+}

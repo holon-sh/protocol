@@ -618,3 +618,53 @@ func TestCheckpointRecordLocation(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestUTF8DepthAndReadDirOverflow(t *testing.T) {
+	// Invalid UTF-8 rejected in path and symlink target.
+	badPath := runtimecontract.TreeManifest{
+		Files: map[string]runtimecontract.FileEntry{"bad\xff": fileEntry("x", 0o644)},
+	}
+	if err := badPath.Validate(); err == nil {
+		t.Error("Validate accepted invalid UTF-8 path")
+	}
+	badTarget := runtimecontract.TreeManifest{
+		Files: map[string]runtimecontract.FileEntry{
+			"link": {Kind: runtimecontract.KindSymlink, Mode: 0o777, Target: "bad\xff"},
+		},
+	}
+	if err := badTarget.Validate(); err == nil {
+		t.Error("Validate accepted invalid UTF-8 symlink target")
+	}
+
+	// Excessive path depth rejected.
+	deep := strings.Repeat("a/", 64) + "file.txt"
+	deepTree := runtimecontract.TreeManifest{
+		Files: map[string]runtimecontract.FileEntry{deep: fileEntry("x", 0o644)},
+	}
+	if err := deepTree.Validate(); err == nil {
+		t.Error("Validate accepted path exceeding max depth")
+	}
+
+	// ReadDir(1) followed by ReadDir(int(^uint(0)>>1)) does not overflow or panic.
+	tree := runtimecontract.TreeManifest{
+		Files: map[string]runtimecontract.FileEntry{
+			"a.txt": fileEntry("a", 0o644),
+			"b.txt": fileEntry("b", 0o644),
+		},
+	}
+	fsys := tree.UserFS(func(string) (io.ReadCloser, error) { return nil, fs.ErrNotExist })
+	f, err := fsys.Open(".")
+	if err != nil {
+		t.Fatalf("Open(.): %v", err)
+	}
+	defer f.Close()
+	rdf := f.(fs.ReadDirFile)
+	first, err := rdf.ReadDir(1)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("ReadDir(1) = (%d, %v), want 1", len(first), err)
+	}
+	rest, err := rdf.ReadDir(int(^uint(0) >> 1))
+	if err != nil || len(rest) != 1 {
+		t.Fatalf("ReadDir(MaxInt) = (%d, %v), want 1", len(rest), err)
+	}
+}

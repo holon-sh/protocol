@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/holon-sh/protocol"
 )
@@ -39,7 +40,8 @@ const (
 	MaxSyncHeaderBytes    = 4 << 20
 	MaxSyncBlobFrameBytes = 128 << 20
 
-	maxSymlinkHops = 40
+	maxSymlinkHops       = 40
+	maxManifestPathDepth = 64
 )
 
 type BlobEncoding uint8
@@ -187,6 +189,12 @@ func validateManifestPath(p string) error {
 	if p == "" {
 		return errors.New("empty path")
 	}
+	if !utf8.ValidString(p) {
+		return errors.New("path must be valid UTF-8")
+	}
+	if strings.Count(p, "/") >= maxManifestPathDepth {
+		return fmt.Errorf("path exceeds maximum depth %d", maxManifestPathDepth)
+	}
 	if strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") {
 		return errors.New("path must be relative without leading or trailing slash")
 	}
@@ -233,6 +241,12 @@ func validateManifestEntry(p string, e FileEntry) error {
 		}
 		if e.Target == "" {
 			return errors.New("symlink entry must set target")
+		}
+		if !utf8.ValidString(e.Target) {
+			return errors.New("symlink target must be valid UTF-8")
+		}
+		if strings.Count(e.Target, "/") >= maxManifestPathDepth {
+			return fmt.Errorf("symlink target exceeds maximum depth %d", maxManifestPathDepth)
 		}
 		if strings.ContainsRune(e.Target, '\\') || hasControlBytes(e.Target) {
 			return errors.New("symlink target contains invalid characters")
@@ -567,7 +581,8 @@ func (d *manifestDir) ReadDir(n int) ([]fs.DirEntry, error) {
 	if d.offset >= len(d.entries) {
 		return nil, io.EOF
 	}
-	end := min(d.offset+n, len(d.entries))
+	count := min(n, len(d.entries)-d.offset)
+	end := d.offset + count
 	out := d.entries[d.offset:end]
 	d.offset = end
 	return out, nil

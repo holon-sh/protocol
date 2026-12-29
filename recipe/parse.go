@@ -274,8 +274,13 @@ func (p *tomlParser) expectLineEnd() error {
 	}
 	if p.peek() == '\r' {
 		p.pos++
+		if p.eof() || p.peek() != '\n' {
+			return p.errorf("truncated CR line ending")
+		}
+		p.pos++
+		return nil
 	}
-	if !p.eof() && p.peek() == '\n' {
+	if p.peek() == '\n' {
 		p.pos++
 		return nil
 	}
@@ -459,11 +464,15 @@ func (p *tomlParser) parseEscape() (rune, error) {
 			return 0, p.errorf("truncated unicode escape")
 		}
 		code, err := strconv.ParseUint(p.src[p.pos:p.pos+width], 16, 32)
-		if err != nil || !utf8.ValidRune(rune(code)) {
+		if err != nil || code > utf8.MaxRune {
+			return 0, p.errorf("invalid unicode escape")
+		}
+		r := rune(code)
+		if !utf8.ValidRune(r) {
 			return 0, p.errorf("invalid unicode escape")
 		}
 		p.pos += width
-		return rune(code), nil
+		return r, nil
 	default:
 		return 0, p.errorf("invalid escape \\%c", ch)
 	}
