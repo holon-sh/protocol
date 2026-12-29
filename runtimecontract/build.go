@@ -20,13 +20,16 @@ type DepContract struct {
 }
 
 type BuildSpec struct {
-	App           string            `json:"app"`
-	SourceDigest  string            `json:"sourceDigest"`
-	TreeDigest    string            `json:"treeDigest"`
-	Page          bool              `json:"page,omitempty"`
-	Architectures []string          `json:"architectures,omitempty"`
-	Labels        map[string]string `json:"labels,omitempty"`
-	Dependencies  []DepContract     `json:"dependencies,omitempty"`
+	App            string            `json:"app"`
+	SourceDigest   string            `json:"sourceDigest"`
+	TreeDigest     string            `json:"treeDigest"`
+	Page           bool              `json:"page,omitempty"`
+	Assemble       bool              `json:"assemble,omitempty"`
+	ExtractCatalog bool              `json:"extractCatalog,omitempty"`
+	Run            []string          `json:"run,omitempty"`
+	Architectures  []string          `json:"architectures,omitempty"`
+	Labels         map[string]string `json:"labels,omitempty"`
+	Dependencies   []DepContract     `json:"dependencies,omitempty"`
 }
 
 type BuildKeyInput struct {
@@ -89,6 +92,8 @@ type BuildResult struct {
 	BuildKey string `json:"buildKey,omitempty"`
 	Cached   bool   `json:"cached,omitempty"`
 	Contract []byte `json:"contract,omitempty"`
+	Stdout   string `json:"stdout,omitempty"`
+	Stderr   string `json:"stderr,omitempty"`
 	Output   string `json:"output,omitempty"`
 	Error    string `json:"error,omitempty"`
 	ExitCode int    `json:"exitCode,omitempty"`
