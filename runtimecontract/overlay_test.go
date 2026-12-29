@@ -32,104 +32,80 @@ func TestOverlayRecordLocation(t *testing.T) {
 
 func TestOverlayRegistryOrigin(t *testing.T) {
 	for raw, want := range map[string]string{
-		"HTTPS://Registry.Example:5000/":         "https://registry.example:5000",
-		"http://127.0.0.1:43210":                 "http://127.0.0.1:43210",
-		"http://[::1]:5000":                      "http://[::1]:5000",
-		"ftp://registry.example:5000":            "",
-		"http://:5000":                           "",
-		"http://registry.example:":               "",
-		"http://127.0.0.1:65536":                 "",
-		"http://127.0.0.1:05000":                 "",
-		"http://[fe80::1%25ETH0]:5000":           "",
-		"http://user:pass@registry.example:5000": "",
-		"http://registry.example:5000/v2":        "",
-		"http://registry.example:5000//":         "",
-		"http://registry.example:5000?":          "",
-		"http://registry.example:5000#":          "",
-		"http://registry.example ":               "",
+		"HTTPS://Registry.Example:5000/": "https://registry.example:5000",
+		"http://127.0.0.1:43210":         "http://127.0.0.1:43210",
+		"http://[::1]:5000":              "http://[::1]:5000",
 	} {
-		var got string
-		if u := runtimecontract.OverlayRegistryOrigin(raw); u != nil {
-			got = u.String()
+		if got := runtimecontract.OverlayRegistryOrigin(raw); got == nil || got.String() != want {
+			t.Errorf("OverlayRegistryOrigin(%q) = %v, want %s", raw, got, want)
 		}
-		if got != want {
-			t.Errorf("OverlayRegistryOrigin(%q) = %q, want %q", raw, got, want)
+	}
+	for _, raw := range []string{
+		"ftp://r:5000", "http://:5000", "http://r:", "http://[::1]:", "http://127.0.0.1:65536", "http://127.0.0.1:05000",
+		"http://[fe80::1%25ETH0]:5000", "http://u:p@r:5000", "http://r:5000/v2", "http://r:5000//",
+		"http://r:5000?", "http://r:5000#", "http://r ",
+	} {
+		if got := runtimecontract.OverlayRegistryOrigin(raw); got != nil {
+			t.Errorf("OverlayRegistryOrigin(%q) = %s, want nil", raw, got)
 		}
 	}
 }
 
 func TestOverlayClaim(t *testing.T) {
 	type claim = runtimecontract.OverlayClaim
+	rec := func(reg, repo, tag, tok string) runtimecontract.OverlayRecord {
+		return runtimecontract.OverlayRecord{Registry: reg, Repository: repo, Tag: tag, Token: tok}
+	}
 	base := claim{
-		Overlay: runtimecontract.OverlayRecord{
-			Registry: "http://registry.holon-system.svc.cluster.local:5000", Repository: "holon/u/abc/my-app", Tag: "session-uid-1", Token: "pull-token-1",
-		},
+		Overlay: rec("http://r.local:5000", "holon/u/abc/app", "uid-1", "pull-1"),
 		Env: map[string]string{
-			runtimecontract.SessionEnv:         "demo-1",
-			protocol.OTELServiceNameEnv:        "my-app",
+			runtimecontract.SessionEnv: "demo-1", protocol.OTELServiceNameEnv: "app",
 			protocol.OTELResourceAttributesEnv: "service.namespace=holon-s-0123456789abcdef0123,holon.session=demo-1",
 		},
 	}
+	env := func(k, v string) claim { return claim{Overlay: base.Overlay, Env: map[string]string{k: v}} }
 	encoded, err := runtimecontract.EncodeOverlayClaim(base)
 	if err != nil {
 		t.Fatalf("EncodeOverlayClaim: %v", err)
 	}
-	parsed, err := runtimecontract.ParseOverlayClaim(encoded)
-	if err != nil || parsed.Overlay != base.Overlay || !maps.Equal(parsed.Env, base.Env) {
+	if parsed, err := runtimecontract.ParseOverlayClaim(encoded); err != nil || parsed.Overlay != base.Overlay || !maps.Equal(parsed.Env, base.Env) {
 		t.Fatalf("ParseOverlayClaim = %+v, %v, want %+v", parsed, err, base)
 	}
-	with := func(edit func(*claim)) claim {
-		c := base
-		c.Env = maps.Clone(base.Env)
-		edit(&c)
-		return c
-	}
-	if !parsed.SameBinding(with(func(c *claim) {
-		c.Overlay.Registry, c.Overlay.Token = "HTTP://REGISTRY.HOLON-SYSTEM.SVC.CLUSTER.LOCAL:5000/", "pull-token-2"
-	})) {
+	if !base.SameBinding(claim{Overlay: rec("HTTP://R.LOCAL:5000/", base.Overlay.Repository, base.Overlay.Tag, "pull-2"), Env: base.Env}) {
 		t.Fatal("SameBinding rejected renewed token and normalized registry")
 	}
-	for name, edit := range map[string]func(*claim){
-		"registry":   func(c *claim) { c.Overlay.Registry = "http://other:5000" },
-		"repository": func(c *claim) { c.Overlay.Repository = "holon/u/abc/other" },
-		"tag":        func(c *claim) { c.Overlay.Tag = "session-uid-2" },
-		"env value":  func(c *claim) { c.Env[runtimecontract.SessionEnv] = "demo-2" },
-		"env keys":   func(c *claim) { c.Env = nil },
+	for _, other := range []claim{
+		{Overlay: rec("http://other:5000", base.Overlay.Repository, base.Overlay.Tag, "x"), Env: base.Env},
+		{Overlay: rec(base.Overlay.Registry, "holon/u/abc/other", base.Overlay.Tag, "x"), Env: base.Env},
+		{Overlay: rec(base.Overlay.Registry, base.Overlay.Repository, "uid-2", "x"), Env: base.Env},
+		env(runtimecontract.SessionEnv, "demo-2"), {Overlay: base.Overlay},
 	} {
-		if parsed.SameBinding(with(edit)) {
-			t.Errorf("SameBinding matched different %s", name)
+		if base.SameBinding(other) {
+			t.Errorf("SameBinding matched %+v", other)
 		}
 	}
-	for name, edit := range map[string]func(*claim){
-		"invalid registry":      func(c *claim) { c.Overlay.Registry = "http://registry:5000/v2" },
-		"invalid repository":    func(c *claim) { c.Overlay.Repository = "Holon/App" },
-		"path traversal tag":    func(c *claim) { c.Overlay.Tag = "../other" },
-		"empty token":           func(c *claim) { c.Overlay.Token = "" },
-		"token with whitespace": func(c *claim) { c.Overlay.Token = "a\nb" },
-		"invalid utf8 token":    func(c *claim) { c.Overlay.Token = "x\xff" },
-		"disallowed env key":    func(c *claim) { c.Env["LD_PRELOAD"] = "/tmp/x.so" },
-		"invalid session name":  func(c *claim) { c.Env[runtimecontract.SessionEnv] = protocol.ProductionName },
-		"invalid app name":      func(c *claim) { c.Env[protocol.OTELServiceNameEnv] = "Bad_App" },
-		"empty otel attrs":      func(c *claim) { c.Env[protocol.OTELResourceAttributesEnv] = "" },
-		"newline otel attrs":    func(c *claim) { c.Env[protocol.OTELResourceAttributesEnv] = "a=1\nb=2" },
-		"invalid utf8 attrs":    func(c *claim) { c.Env[protocol.OTELResourceAttributesEnv] = "a=x\xff" },
-		"oversized claim":       func(c *claim) { c.Overlay.Token = strings.Repeat("a", 16<<10) },
+	for _, bad := range []claim{
+		{Overlay: rec("http://r:5000/v2", "a/b", "t", "x")}, {Overlay: rec("http://r:5000", "Bad/Repo", "t", "x")},
+		{Overlay: rec("http://r:5000", "a/b", "../other", "x")}, {Overlay: rec("http://r:5000", "a/b", "t", "")},
+		{Overlay: rec("http://r:5000", "a/b", "t", "a\nb")}, {Overlay: rec("http://r:5000", "a/b", "t", "x\xff")},
+		{Overlay: rec("http://r:5000", "a/b", "t", strings.Repeat("a", 16<<10))},
+		env("LD_PRELOAD", "/tmp/x.so"), env(runtimecontract.SessionEnv, protocol.ProductionName),
+		env(protocol.OTELServiceNameEnv, "Bad_App"), env(protocol.OTELResourceAttributesEnv, ""),
+		env(protocol.OTELResourceAttributesEnv, "a=1\nb=2"), env(protocol.OTELResourceAttributesEnv, "a=x\xff"),
 	} {
-		if _, err := runtimecontract.EncodeOverlayClaim(with(edit)); err == nil {
-			t.Errorf("%s: EncodeOverlayClaim succeeded, want error", name)
+		if _, err := runtimecontract.EncodeOverlayClaim(bad); err == nil {
+			t.Errorf("EncodeOverlayClaim(%+v) succeeded", bad)
 		}
 	}
 	rawJSON := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
-	for name, raw := range map[string]string{
-		"empty":         "",
-		"padded base64": base64.URLEncoding.EncodeToString([]byte(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"xy"}}`)),
-		"unknown field": rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"x"},"extra":1}`),
-		"null env":      rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"x"},"env":null}`),
-		"invalid claim": rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"../other","token":"x"}}`),
-		"oversized raw": strings.Repeat("a", (16<<10)+1),
+	const ok = `"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"xy"}`
+	for _, raw := range []string{
+		"", base64.URLEncoding.EncodeToString([]byte("{" + ok + "}")), rawJSON("{" + ok + `,"extra":1}`),
+		rawJSON("{" + ok + `,"env":null}`), rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"../other","token":"x"}}`),
+		strings.Repeat("a", (16<<10)+1),
 	} {
 		if _, err := runtimecontract.ParseOverlayClaim(raw); err == nil {
-			t.Errorf("%s: ParseOverlayClaim succeeded, want error", name)
+			t.Errorf("ParseOverlayClaim(%q) succeeded", raw)
 		}
 	}
 }

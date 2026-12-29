@@ -98,7 +98,7 @@ type OverlayClaim struct {
 func OverlayRegistryOrigin(raw string) *url.URL {
 	trimmed := strings.TrimSuffix(raw, "/")
 	base, err := url.Parse(trimmed)
-	if err != nil || base.Scheme != "http" && base.Scheme != "https" || strings.HasSuffix(base.Host, ":") {
+	if err != nil || base.Scheme != "http" && base.Scheme != "https" {
 		return nil
 	}
 	host := strings.ToLower(base.Hostname())
@@ -110,7 +110,7 @@ func OverlayRegistryOrigin(raw string) *url.URL {
 			return nil
 		}
 	}
-	origin := &url.URL{Scheme: base.Scheme, Host: strings.ToLower(base.Host)}
+	origin := &url.URL{Scheme: base.Scheme, Host: strings.ToLower(strings.TrimSuffix(base.Host, ":"))}
 	if !strings.EqualFold(trimmed, origin.String()) {
 		return nil
 	}
