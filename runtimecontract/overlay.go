@@ -169,7 +169,7 @@ func (c OverlayClaim) validate() error {
 	if OverlayRegistryOrigin(c.Overlay.Registry) == nil ||
 		!protocol.ValidRepository(c.Overlay.Repository) ||
 		!protocol.ValidTag(c.Overlay.Tag) ||
-		c.Overlay.Token == "" || !utf8.ValidString(c.Overlay.Token) || strings.ContainsAny(c.Overlay.Token, " \t\x00\r\n") {
+		c.Overlay.Token == "" || !utf8.ValidString(c.Overlay.Token) || strings.ContainsAny(c.Overlay.Token, " \t\v\f\r\n\x00") {
 		return errors.New("invalid overlay record")
 	}
 	for name, value := range c.Env {

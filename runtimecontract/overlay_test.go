@@ -63,7 +63,11 @@ func TestOverlayClaim(t *testing.T) {
 			protocol.OTELResourceAttributesEnv: "service.namespace=holon-s-0123456789abcdef0123,holon.session=demo-1",
 		},
 	}
-	env := func(k, v string) claim { return claim{Overlay: base.Overlay, Env: map[string]string{k: v}} }
+	env := func(k, v string) claim {
+		m := maps.Clone(base.Env)
+		m[k] = v
+		return claim{Overlay: base.Overlay, Env: m}
+	}
 	encoded, err := runtimecontract.EncodeOverlayClaim(base)
 	if err != nil {
 		t.Fatalf("EncodeOverlayClaim: %v", err)
@@ -87,8 +91,8 @@ func TestOverlayClaim(t *testing.T) {
 	for _, bad := range []claim{
 		{Overlay: rec("http://r:5000/v2", "a/b", "t", "x")}, {Overlay: rec("http://r:5000", "Bad/Repo", "t", "x")},
 		{Overlay: rec("http://r:5000", "a/b", "../other", "x")}, {Overlay: rec("http://r:5000", "a/b", "t", "")},
-		{Overlay: rec("http://r:5000", "a/b", "t", "a\nb")}, {Overlay: rec("http://r:5000", "a/b", "t", "x\xff")},
-		{Overlay: rec("http://r:5000", "a/b", "t", strings.Repeat("a", 16<<10))},
+		{Overlay: rec("http://r:5000", "a/b", "t", "a\nb")}, {Overlay: rec("http://r:5000", "a/b", "t", "a\vb")},
+		{Overlay: rec("http://r:5000", "a/b", "t", "x\xff")}, {Overlay: rec("http://r:5000", "a/b", "t", strings.Repeat("a", 16<<10))},
 		env("LD_PRELOAD", "/tmp/x.so"), env(runtimecontract.SessionEnv, protocol.ProductionName),
 		env(protocol.OTELServiceNameEnv, "Bad_App"), env(protocol.OTELResourceAttributesEnv, ""),
 		env(protocol.OTELResourceAttributesEnv, "a=1\nb=2"), env(protocol.OTELResourceAttributesEnv, "a=x\xff"),
@@ -102,7 +106,7 @@ func TestOverlayClaim(t *testing.T) {
 	for _, raw := range []string{
 		"", base64.URLEncoding.EncodeToString([]byte("{" + ok + "}")), rawJSON("{" + ok + `,"extra":1}`),
 		rawJSON("{" + ok + `,"env":null}`), rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"../other","token":"x"}}`),
-		strings.Repeat("a", (16<<10)+1),
+		rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"a\fb"}}`), strings.Repeat("a", (16<<10)+1),
 	} {
 		if _, err := runtimecontract.ParseOverlayClaim(raw); err == nil {
 			t.Errorf("ParseOverlayClaim(%q) succeeded", raw)
