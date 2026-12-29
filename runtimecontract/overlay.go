@@ -96,12 +96,9 @@ type OverlayClaim struct {
 
 // OverlayRegistryOrigin parses raw as an http or https registry origin without userinfo, path, query, or fragment.
 func OverlayRegistryOrigin(raw string) *url.URL {
-	if strings.ContainsAny(raw, "?#") {
-		return nil
-	}
-	base, err := url.Parse(raw)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.User != nil ||
-		(base.Path != "" && base.Path != "/") || strings.HasSuffix(base.Host, ":") {
+	trimmed := strings.TrimSuffix(raw, "/")
+	base, err := url.Parse(trimmed)
+	if err != nil || base.Scheme != "http" && base.Scheme != "https" || strings.HasSuffix(base.Host, ":") {
 		return nil
 	}
 	host := strings.ToLower(base.Hostname())
@@ -109,12 +106,15 @@ func OverlayRegistryOrigin(raw string) *url.URL {
 		return nil
 	}
 	if port := base.Port(); port != "" {
-		portNumber, err := strconv.Atoi(port)
-		if err != nil || !protocol.ValidPort(portNumber) || strconv.Itoa(portNumber) != port {
+		if n, _ := strconv.Atoi(port); !protocol.ValidPort(n) || strconv.Itoa(n) != port {
 			return nil
 		}
 	}
-	return &url.URL{Scheme: base.Scheme, Host: strings.ToLower(base.Host)}
+	origin := &url.URL{Scheme: base.Scheme, Host: strings.ToLower(base.Host)}
+	if !strings.EqualFold(trimmed, origin.String()) {
+		return nil
+	}
+	return origin
 }
 
 // EncodeOverlayClaim validates claim and encodes it for [OverlayClaimHeader].
@@ -132,7 +132,7 @@ func EncodeOverlayClaim(claim OverlayClaim) (string, error) {
 
 // ParseOverlayClaim decodes and validates an [OverlayClaimHeader] value.
 func ParseOverlayClaim(raw string) (OverlayClaim, error) {
-	if raw == "" || len(raw) > maxOverlayClaimBytes {
+	if len(raw) > maxOverlayClaimBytes {
 		return OverlayClaim{}, errors.New("invalid " + OverlayClaimHeader)
 	}
 	data, err := base64.RawURLEncoding.DecodeString(raw)
@@ -159,6 +159,12 @@ func (c OverlayClaim) SameBinding(other OverlayClaim) bool {
 		maps.Equal(c.Env, other.Env)
 }
 
+var claimEnvValidators = map[string]func(string) bool{
+	SessionEnv:                         protocol.ValidSessionName,
+	protocol.OTELServiceNameEnv:        protocol.ValidAppName,
+	protocol.OTELResourceAttributesEnv: func(v string) bool { return v != "" && utf8.ValidString(v) && protocol.ValidInputValue(v) },
+}
+
 func (c OverlayClaim) validate() error {
 	if OverlayRegistryOrigin(c.Overlay.Registry) == nil ||
 		!protocol.ValidRepository(c.Overlay.Repository) ||
@@ -167,16 +173,7 @@ func (c OverlayClaim) validate() error {
 		return errors.New("invalid overlay record")
 	}
 	for name, value := range c.Env {
-		var ok bool
-		switch name {
-		case SessionEnv:
-			ok = protocol.ValidSessionName(value)
-		case protocol.OTELServiceNameEnv:
-			ok = protocol.ValidAppName(value)
-		case protocol.OTELResourceAttributesEnv:
-			ok = value != "" && utf8.ValidString(value) && protocol.ValidInputValue(value)
-		}
-		if !ok {
+		if valid := claimEnvValidators[name]; valid == nil || !valid(value) {
 			return fmt.Errorf("invalid claim env %q", name)
 		}
 	}
