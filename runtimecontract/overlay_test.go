@@ -69,11 +69,8 @@ func TestOverlayClaim(t *testing.T) {
 		return claim{Overlay: base.Overlay, Env: m}
 	}
 	encoded, err := runtimecontract.EncodeOverlayClaim(base)
-	if err != nil {
-		t.Fatalf("EncodeOverlayClaim: %v", err)
-	}
-	if parsed, err := runtimecontract.ParseOverlayClaim(encoded); err != nil || parsed.Overlay != base.Overlay || !maps.Equal(parsed.Env, base.Env) {
-		t.Fatalf("ParseOverlayClaim = %+v, %v, want %+v", parsed, err, base)
+	if parsed, perr := runtimecontract.ParseOverlayClaim(encoded); err != nil || perr != nil || parsed.Overlay != base.Overlay || !maps.Equal(parsed.Env, base.Env) {
+		t.Fatalf("round-trip = %+v (%v / %v), want %+v", parsed, err, perr, base)
 	}
 	if !base.SameBinding(claim{Overlay: rec("HTTP://R.LOCAL:5000/", base.Overlay.Repository, base.Overlay.Tag, "pull-2"), Env: base.Env}) {
 		t.Fatal("SameBinding rejected renewed token and normalized registry")
