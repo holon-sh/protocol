@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -85,5 +86,27 @@ func TestEgressEndpoints(t *testing.T) {
 	want := []string{"api.example.com:80", "api.example.com:443", "[2606:4700:4700::1111]:443", "{API_HOST}:8443"}
 	if got := policy.Endpoints(); !slices.Equal(got, want) {
 		t.Fatalf("Endpoints() = %q, want %q", got, want)
+	}
+}
+
+func TestAppToolchainJSON(t *testing.T) {
+	for _, raw := range []string{
+		`{"name":"demo","source":true,"toolchain":"go"}`,
+		`{"name":"demo","source":true,"toolchain":"py-node"}`,
+		`{"name":"demo","source":true}`,
+	} {
+		var app protocol.App
+		if err := json.Unmarshal([]byte(raw), &app); err != nil {
+			t.Errorf("unmarshal %s: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"name":"demo","image":"ghcr.io/holon/a@sha256:` + strings.Repeat("a", 64) + `","toolchain":"go"}`,
+		`{"name":"demo","source":true,"toolchain":"rust"}`,
+	} {
+		var app protocol.App
+		if err := json.Unmarshal([]byte(raw), &app); err == nil {
+			t.Errorf("unmarshal %s: expected error, got %+v", raw, app)
+		}
 	}
 }

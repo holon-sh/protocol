@@ -22,6 +22,15 @@ type Reach string
 // ReachPerson asks each person to let the app act as them on any app they can use, in place of the apps it requires.
 const ReachPerson Reach = "person"
 
+const (
+	ToolchainPyNode = "py-node"
+	ToolchainGo     = "go"
+)
+
+func ValidToolchain(value string) bool {
+	return value == ToolchainPyNode || value == ToolchainGo
+}
+
 type BuildRuntime struct {
 	// +optional
 	Icons []Icon `json:"icons,omitempty"`
@@ -77,6 +86,7 @@ type BuildRuntime struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="[has(self.image), has(self.remote), has(self.source)].exists_one(x, x) && has(self.port) == has(self.image)",message="an app has exactly one of image, remote and source, and a port only with an image"
+// +kubebuilder:validation:XValidation:rule="!has(self.toolchain) || (has(self.source) && self.source)",message="toolchain is only valid on a source app"
 // +kubebuilder:validation:XValidation:rule="!has(self.remote) || self.remote.url.startsWith('https://') || has(self.env)",message="remote endpoints must use HTTPS or declare their base URL input"
 // +kubebuilder:validation:XValidation:rule="!has(self.binding) || !self.binding || (!has(self.remote) && !has(self.mount) && !has(self.wellKnown))",message="a binding cannot be a remote app or declare browser routing"
 type App struct {
@@ -124,6 +134,9 @@ type App struct {
 	Inherited bool `json:"inherited,omitempty"`
 	// +optional
 	Source bool `json:"source,omitempty"`
+	// +kubebuilder:validation:Enum=py-node;go
+	// +optional
+	Toolchain string `json:"toolchain,omitempty"`
 }
 
 // +kubebuilder:validation:XValidation:rule="!(has(self.value) && has(self.default))",message="input cannot declare both value and default"
@@ -274,6 +287,14 @@ func (app *App) UnmarshalJSON(data []byte) error {
 		}
 		_ = json.Unmarshal(data, &named)
 		return fmt.Errorf("app %s: %w", named.Name, err)
+	}
+	if app.Toolchain != "" {
+		if !app.Source {
+			return fmt.Errorf("app %s: toolchain is only valid on a source app", app.Name)
+		}
+		if !ValidToolchain(app.Toolchain) {
+			return fmt.Errorf("app %s: unsupported toolchain %q", app.Name, app.Toolchain)
+		}
 	}
 	return nil
 }
