@@ -66,8 +66,7 @@ type RetryLifecycleRequest struct {
 type AppRequest struct {
 	SessionRequest
 
-	Environment string `json:"environment,omitempty"`
-	App         string `json:"app,omitempty"`
+	App string `json:"app,omitempty"`
 }
 
 // SessionLogsRequest selects collected records: app stdout and stderr, lifecycle hook output and MCP completion
@@ -88,10 +87,9 @@ type SessionLogsRequest struct {
 
 // SessionLogs is a bounded log snapshot: at most the request's limit of records, whose bodies total at most 64 KiB.
 type SessionLogs struct {
-	Environment string      `json:"environment,omitempty"`
-	Session     string      `json:"session"`
-	App         string      `json:"app"`
-	Records     []LogRecord `json:"records"`
+	Session string      `json:"session"`
+	App     string      `json:"app"`
+	Records []LogRecord `json:"records"`
 }
 
 // LogRecord is one collected log record.
