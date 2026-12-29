@@ -1133,10 +1133,10 @@ func TestHardenedBoundsAndDepKeyInvariants(t *testing.T) {
 
 	// 4. Shrinkwrap-locked npm deployment uses npm ci, and explicit npm ignores pnpm-workspace.yaml.
 	swFiles := map[string]string{
-		"package.json":         `{"packageManager":"npm@10.9.0","workspaces":["packages/*"]}`,
-		"npm-shrinkwrap.json":  `{}`,
-		"pnpm-workspace.yaml":  "onlyBuiltDependencies:\n  - esbuild\n",
-		"src/server.ts":        "",
+		"package.json":            `{"packageManager":"npm@10.9.0","workspaces":["packages/*"]}`,
+		"npm-shrinkwrap.json":     `{}`,
+		"pnpm-workspace.yaml":     "onlyBuiltDependencies:\n  - esbuild\n",
+		"src/server.ts":           "",
 		"packages/a/package.json": `{"name":"@app/a"}`,
 	}
 	swTree, swOpen := makeTree(swFiles, nil, nil)
@@ -1161,11 +1161,11 @@ func TestHardenedBoundsAndDepKeyInvariants(t *testing.T) {
 
 	// 6. PlanFS and file-only PlanTree produce identical DepKeys for local path dependencies.
 	localPy := map[string]string{
-		"pyproject.toml":             "[project]\nname='app'\nrequires-python='>=3.14'\n[tool.uv.sources.lib]\npath='libs/x'\n",
-		"uv.lock":                    "version = 1\n",
-		"server.py":                  "",
-		"libs/x/pyproject.toml":      "[project]\nname='x'\n",
-		"libs/x/x/__init__.py":       "V = 1\n",
+		"pyproject.toml":        "[project]\nname='app'\nrequires-python='>=3.14'\n[tool.uv.sources.lib]\npath='libs/x'\n",
+		"uv.lock":               "version = 1\n",
+		"server.py":             "",
+		"libs/x/pyproject.toml": "[project]\nname='x'\n",
+		"libs/x/x/__init__.py":  "V = 1\n",
 	}
 	fsPlan, err := recipe.PlanFS(sourceOf(localPy), recipe.Development)
 	if err != nil {
