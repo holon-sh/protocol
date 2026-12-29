@@ -1,6 +1,7 @@
 package hookartifact
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,7 +15,7 @@ import (
 	"github.com/holon-sh/protocol"
 )
 
-var runtimes = map[string]string{".js": "node", ".ts": "node", ".py": "python", "": "executable"}
+var runtimes = map[string]string{".js": "node", ".ts": "node", ".py": "python", ".go": "go", "": "executable"}
 
 var events = []string{"pre-deploy", "post-deploy", "pre-delete", "post-delete"}
 
@@ -49,6 +50,8 @@ func Command(h protocol.Hook) []string {
 		return []string{".venv/bin/python", "-B", "-c", pythonHook, h.Path}
 	case "node":
 		return []string{"node", "--input-type=module", "--eval", nodeHook, h.Path}
+	case "go":
+		return []string{"./.holon/hooks/" + cmp.Or(h.Event, strings.TrimSuffix(path.Base(h.Path), path.Ext(h.Path)))}
 	default:
 		if path.IsAbs(h.Path) {
 			return []string{h.Path}
@@ -122,7 +125,8 @@ func ValidateDirectory(name string) error {
 }
 
 func Ignored(name string) bool {
-	return name == "hooks/__init__.py"
+	dir, file := path.Split(name)
+	return dir == "hooks/" && (file == "__init__.py" || strings.HasSuffix(file, "_test.go"))
 }
 
 func Checksum(r io.Reader) (string, error) {
