@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
-	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/holon-sh/protocol"
 )
@@ -34,8 +36,6 @@ const (
 
 	maxOverlayClaimBytes = 16 << 10
 )
-
-var overlayTagPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
 
 // WhiteoutPrefix begins the name of an entry that removes a file from the overlay below it, as in an [image layer]:
 // the entry docs/.wh.old.md of an overlay that lies over a Base removes docs/old.md, and all below it.
@@ -81,9 +81,8 @@ type OverlayRecord struct {
 }
 
 func (r OverlayRecord) Location() *url.URL {
-	base, err := url.Parse(r.Registry)
-	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" || r.Repository == "" || r.Tag == "" ||
-		r.Token == "" {
+	base := OverlayRegistryOrigin(r.Registry)
+	if base == nil || r.Repository == "" || r.Tag == "" || r.Token == "" {
 		return nil
 	}
 	return base.JoinPath("v2", r.Repository)
@@ -101,9 +100,19 @@ func OverlayRegistryOrigin(raw string) *url.URL {
 		return nil
 	}
 	base, err := url.Parse(raw)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
-		strings.HasSuffix(base.Host, ":") || base.User != nil || (base.Path != "" && base.Path != "/") {
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.User != nil ||
+		(base.Path != "" && base.Path != "/") || strings.HasSuffix(base.Host, ":") {
 		return nil
+	}
+	host := strings.ToLower(base.Hostname())
+	if !protocol.ValidDNSName(host) && net.ParseIP(host) == nil {
+		return nil
+	}
+	if port := base.Port(); port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || !protocol.ValidPort(portNumber) || strconv.Itoa(portNumber) != port {
+			return nil
+		}
 	}
 	return &url.URL{Scheme: base.Scheme, Host: strings.ToLower(base.Host)}
 }
@@ -113,10 +122,7 @@ func EncodeOverlayClaim(claim OverlayClaim) (string, error) {
 	if err := claim.validate(); err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(claim)
-	if err != nil {
-		return "", err
-	}
+	data, _ := json.Marshal(claim)
 	encoded := base64.RawURLEncoding.EncodeToString(data)
 	if len(encoded) > maxOverlayClaimBytes {
 		return "", errors.New("overlay claim exceeds size limit")
@@ -156,8 +162,8 @@ func (c OverlayClaim) SameBinding(other OverlayClaim) bool {
 func (c OverlayClaim) validate() error {
 	if OverlayRegistryOrigin(c.Overlay.Registry) == nil ||
 		!protocol.ValidRepository(c.Overlay.Repository) ||
-		!overlayTagPattern.MatchString(c.Overlay.Tag) ||
-		c.Overlay.Token == "" || strings.ContainsAny(c.Overlay.Token, " \t\x00\r\n") {
+		!protocol.ValidTag(c.Overlay.Tag) ||
+		c.Overlay.Token == "" || !utf8.ValidString(c.Overlay.Token) || strings.ContainsAny(c.Overlay.Token, " \t\x00\r\n") {
 		return errors.New("invalid overlay record")
 	}
 	for name, value := range c.Env {
@@ -168,7 +174,7 @@ func (c OverlayClaim) validate() error {
 		case protocol.OTELServiceNameEnv:
 			ok = protocol.ValidAppName(value)
 		case protocol.OTELResourceAttributesEnv:
-			ok = value != "" && protocol.ValidInputValue(value)
+			ok = value != "" && utf8.ValidString(value) && protocol.ValidInputValue(value)
 		}
 		if !ok {
 			return fmt.Errorf("invalid claim env %q", name)

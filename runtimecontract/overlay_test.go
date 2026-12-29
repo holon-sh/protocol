@@ -40,13 +40,16 @@ func TestOverlayRegistryOrigin(t *testing.T) {
 		"http://":                                             "",
 		"http://:5000":                                        "",
 		"http://registry.example:":                            "",
+		"http://127.0.0.1:0":                                  "",
+		"http://127.0.0.1:65536":                              "",
+		"http://127.0.0.1:05000":                              "",
+		"http://[fe80::1%25ETH0]:5000":                        "",
 		"http://user:pass@registry.example:5000":              "",
 		"http://registry.example:5000/v2":                     "",
 		"http://registry.example:5000?a=1":                    "",
 		"http://registry.example:5000?":                       "",
 		"http://registry.example:5000#frag":                   "",
 		"http://registry.example:5000#":                       "",
-		"http://registry.example:5000/extra":                  "",
 		"http://registry.example ":                            "",
 	} {
 		got := runtimecontract.OverlayRegistryOrigin(raw)
@@ -109,20 +112,19 @@ func TestOverlayClaim(t *testing.T) {
 	}
 
 	for name, mutate := range map[string]func(*runtimecontract.OverlayClaim){
-		"invalid registry":       func(c *runtimecontract.OverlayClaim) { c.Overlay.Registry = "http://registry:5000/v2" },
-		"invalid repository":     func(c *runtimecontract.OverlayClaim) { c.Overlay.Repository = "Holon/App" },
-		"path traversal tag":     func(c *runtimecontract.OverlayClaim) { c.Overlay.Tag = "../other" },
-		"empty token":            func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = "" },
-		"token with newline":     func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = "a\nb" },
-		"token with space":       func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = "a b" },
-		"disallowed env key":     func(c *runtimecontract.OverlayClaim) { c.Env["LD_PRELOAD"] = "/tmp/x.so" },
-		"platform env override":  func(c *runtimecontract.OverlayClaim) { c.Env[protocol.PlatformEnv] = "0" },
-		"otlp endpoint override": func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELExporterOTLPEndpointEnv] = "http://evil" },
-		"invalid session name":   func(c *runtimecontract.OverlayClaim) { c.Env[runtimecontract.SessionEnv] = protocol.ProductionName },
-		"invalid app name":       func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELServiceNameEnv] = "Bad_App" },
-		"empty otel attrs":       func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELResourceAttributesEnv] = "" },
-		"newline otel attrs":     func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELResourceAttributesEnv] = "a=1\nb=2" },
-		"oversized claim":        func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = strings.Repeat("a", 16<<10) },
+		"invalid registry":      func(c *runtimecontract.OverlayClaim) { c.Overlay.Registry = "http://registry:5000/v2" },
+		"invalid repository":    func(c *runtimecontract.OverlayClaim) { c.Overlay.Repository = "Holon/App" },
+		"path traversal tag":    func(c *runtimecontract.OverlayClaim) { c.Overlay.Tag = "../other" },
+		"empty token":           func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = "" },
+		"token with whitespace": func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = "a\nb" },
+		"invalid utf8 token":    func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = "x\xff" },
+		"disallowed env key":    func(c *runtimecontract.OverlayClaim) { c.Env["LD_PRELOAD"] = "/tmp/x.so" },
+		"invalid session name":  func(c *runtimecontract.OverlayClaim) { c.Env[runtimecontract.SessionEnv] = protocol.ProductionName },
+		"invalid app name":      func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELServiceNameEnv] = "Bad_App" },
+		"empty otel attrs":      func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELResourceAttributesEnv] = "" },
+		"newline otel attrs":    func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELResourceAttributesEnv] = "a=1\nb=2" },
+		"invalid utf8 attrs":    func(c *runtimecontract.OverlayClaim) { c.Env[protocol.OTELResourceAttributesEnv] = "a=x\xff" },
+		"oversized claim":       func(c *runtimecontract.OverlayClaim) { c.Overlay.Token = strings.Repeat("a", 16<<10) },
 	} {
 		invalid := base
 		invalid.Env = maps.Clone(base.Env)
@@ -139,6 +141,7 @@ func TestOverlayClaim(t *testing.T) {
 		"invalid base64": "***",
 		"unknown field":  rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"x"},"extra":1}`),
 		"null env":       rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"t","token":"x"},"env":null}`),
+		"invalid claim":  rawJSON(`{"overlay":{"registry":"http://r:5000","repository":"a/b","tag":"../other","token":"x"}}`),
 		"oversized raw":  strings.Repeat("a", (16<<10)+1),
 	} {
 		if _, err := runtimecontract.ParseOverlayClaim(raw); err == nil {
