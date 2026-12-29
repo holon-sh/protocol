@@ -275,4 +275,4 @@ type UploadGrant struct {
 	ExpiresAt    string            `json:"expiresAt"`
 }
 
-const BaseRepository = "development"
+const BaseRepository = "holon-base"

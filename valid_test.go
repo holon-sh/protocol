@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -60,6 +61,11 @@ func TestValidNames(t *testing.T) {
 			[]string{"1.1.1.1", "2606:4700:4700::1111"},
 			[]string{"10.0.12.34", "100.64.0.1", "fd00::1", "198.18.0.1", "169.254.169.254"},
 		},
+		{
+			"toolchain", protocol.ValidToolchain,
+			[]string{protocol.ToolchainGo, protocol.ToolchainPyNode},
+			[]string{"", "rust", "Go"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range tc.accept {
@@ -85,5 +91,20 @@ func TestEgressEndpoints(t *testing.T) {
 	want := []string{"api.example.com:80", "api.example.com:443", "[2606:4700:4700::1111]:443", "{API_HOST}:8443"}
 	if got := policy.Endpoints(); !slices.Equal(got, want) {
 		t.Fatalf("Endpoints() = %q, want %q", got, want)
+	}
+}
+
+func TestAppToolchainJSON(t *testing.T) {
+	for raw, wantErr := range map[string]bool{
+		`{"name":"demo","source":true,"toolchain":"go"}`:                                                    false,
+		`{"name":"demo","source":true,"toolchain":"py-node"}`:                                               false,
+		`{"name":"demo","source":true}`:                                                                     false,
+		`{"name":"demo","image":"ghcr.io/holon/a@sha256:` + strings.Repeat("a", 64) + `","toolchain":"go"}`: true,
+		`{"name":"demo","source":true,"toolchain":"rust"}`:                                                  true,
+	} {
+		var app protocol.App
+		if err := json.Unmarshal([]byte(raw), &app); (err != nil) != wantErr {
+			t.Errorf("unmarshal %s: err=%v, wantErr=%v", raw, err, wantErr)
+		}
 	}
 }
