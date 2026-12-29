@@ -47,7 +47,6 @@ type Recipe struct {
 	Compile      [][]string
 	PrunePaths   []string
 	Start        []string
-	Hooks        []protocol.Hook
 	Hook         []string
 }
 
@@ -89,24 +88,29 @@ func Project(source fs.FS, profile Profile) (Recipe, error) {
 }
 
 func list(source fs.FS) ([]string, error) {
+	rootEntries, err := fs.ReadDir(source, ".")
+	if err != nil {
+		return nil, err
+	}
 	var files []string
-	for _, dir := range []string{".", "src"} {
-		dirEntries, err := fs.ReadDir(source, dir)
-		if errors.Is(err, fs.ErrNotExist) && dir != "." {
+	hasSrcDir := false
+	for _, entry := range rootEntries {
+		if entry.IsDir() {
+			hasSrcDir = hasSrcDir || entry.Name() == "src"
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range dirEntries {
-			if entry.IsDir() {
-				continue
-			}
-			name := entry.Name()
-			if dir != "." {
-				name = dir + "/" + name
-			}
-			files = append(files, name)
+		files = append(files, entry.Name())
+	}
+	if !hasSrcDir {
+		return files, nil
+	}
+	srcEntries, err := fs.ReadDir(source, "src")
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range srcEntries {
+		if !entry.IsDir() {
+			files = append(files, "src/"+entry.Name())
 		}
 	}
 	return files, nil
@@ -170,7 +174,6 @@ func project(source fs.FS, files []string, language string, profile Profile, dev
 			r.Dependencies = append(r.Dependencies, py.Dependencies...)
 		}
 	}
-	r.Hooks = hooks
 	if i := slices.IndexFunc(hooks, func(h protocol.Hook) bool { return h.Event == "pre-deploy" }); i >= 0 {
 		r.Hook = hookartifact.Command(hooks[i])
 	}

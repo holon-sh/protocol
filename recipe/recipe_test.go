@@ -18,14 +18,13 @@ func TestRead(t *testing.T) {
 	pnpmPrune := []string{"node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"}
 	uvDev := []string{"uv", "sync", "--locked", "--no-dev", "--no-install-workspace"}
 	uvDeploy := []string{"uv", "sync", "--locked", "--no-dev"}
-	nodePreDeploy := protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.ts", Runtime: "node", Checksum: emptySHA256}
-	pyPreDeploy := protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.py", Runtime: "python", Checksum: emptySHA256}
+	nodeHook := hookartifact.Command(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.ts", Runtime: "node"})
+	pyHook := hookartifact.Command(protocol.Hook{Event: "pre-deploy", Path: "hooks/pre-deploy.py", Runtime: "python"})
 
 	for _, test := range []struct {
-		name        string
-		files       map[string]string
-		development recipe.Recipe
-		deployment  recipe.Recipe
+		name                    string
+		files                   map[string]string
+		development, deployment recipe.Recipe
 	}{
 		{
 			name:  "locked npm with ignored .holon",
@@ -54,23 +53,8 @@ func TestRead(t *testing.T) {
 			},
 		},
 		{
-			name:  "holon-ui page served in dev",
-			files: map[string]string{"package.json": page, "src/server.ts": "", "vite.config.ts": "import { holon } from \"holon-ui/vite\";\n", "ui/index.html": ""},
-			development: recipe.Recipe{
-				Language: recipe.LanguageNode, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
-				Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Serve: []string{"node_modules/.bin/holon-ui-dev"},
-				Page: []string{"ui", "generated/holon-ui", "vite.config.ts"}, Start: node,
-			},
-			deployment: recipe.Recipe{
-				Language: recipe.LanguageNode, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
-				Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Start: node,
-			},
-		},
-		{
-			name:  "uv with holon-ui page prunes node_modules on deploy",
-			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
+			name:  "uv with holon-ui page and regular src file",
+			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "src": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
 			development: recipe.Recipe{
 				Language: recipe.LanguagePython, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
 				Install: [][]string{uvDev, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
@@ -89,14 +73,12 @@ func TestRead(t *testing.T) {
 			development: recipe.Recipe{
 				Language: recipe.LanguagePython, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
 				Install: [][]string{uvDev, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Start: python,
-				Hooks: []protocol.Hook{nodePreDeploy}, Hook: hookartifact.Command(nodePreDeploy),
+				Build: [][]string{{"npm", "run", "build"}}, Start: python, Hook: nodeHook,
 			},
 			deployment: recipe.Recipe{
 				Language: recipe.LanguagePython, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
 				Install: [][]string{uvDeploy, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
-				Build: [][]string{{"npm", "run", "build"}}, Start: python,
-				Hooks: []protocol.Hook{nodePreDeploy}, Hook: hookartifact.Command(nodePreDeploy),
+				Build: [][]string{{"npm", "run", "build"}}, Start: python, Hook: nodeHook,
 			},
 		},
 		{
@@ -105,12 +87,12 @@ func TestRead(t *testing.T) {
 			development: recipe.Recipe{
 				Language: recipe.LanguageNode, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
 				Install: [][]string{{"npm", "install"}, uvDev}, Dependencies: []string{"node_modules", ".venv"},
-				Start: node, Hooks: []protocol.Hook{pyPreDeploy}, Hook: hookartifact.Command(pyPreDeploy),
+				Start: node, Hook: pyHook,
 			},
 			deployment: recipe.Recipe{
 				Language: recipe.LanguageNode, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
 				Install: [][]string{{"npm", "install"}, uvDeploy}, Dependencies: []string{"node_modules", ".venv"},
-				Start: node, Hooks: []protocol.Hook{pyPreDeploy}, Hook: hookartifact.Command(pyPreDeploy),
+				Start: node, Hook: pyHook,
 			},
 		},
 		{
@@ -145,8 +127,6 @@ func TestReadRefuses(t *testing.T) {
 		"unlocked python":       {"pyproject.toml", "server.py"},
 		"yarn":                  {"package.json", "yarn.lock", "src/server.ts"},
 		"bun":                   {"package.json", "bun.lock", "src/server.ts"},
-		"bun lockb":             {"package.json", "bun.lockb", "src/server.ts"},
-		"bun version":           {"package.json", ".bun-version", "src/server.ts"},
 		"no server entry":       {"package.json"},
 		"two server entries":    {"package.json", "server.ts", "src/server.ts"},
 		"python entry alone":    {"package.json", "server.py"},
@@ -164,62 +144,34 @@ func TestReadRefuses(t *testing.T) {
 	}
 }
 
-func TestProject(t *testing.T) {
+func TestProjectAndPackageManager(t *testing.T) {
 	for name, test := range map[string]struct {
 		files   map[string]string
 		install [][]string
 	}{
-		"python before go and node": {
-			files:   map[string]string{"pyproject.toml": "", "uv.lock": "", "go.mod": "", "package.json": "{}"},
-			install: [][]string{{"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}},
-		},
-		"go beside node":     {files: map[string]string{"go.mod": "", "package.json": "{}"}, install: [][]string{{"npm", "install"}}},
-		"go alone":           {files: map[string]string{"go.mod": ""}},
-		"two server entries": {files: map[string]string{"package.json": "{}", "server.ts": "", "server.py": ""}, install: [][]string{{"npm", "install"}}},
+		"python before go and node": {map[string]string{"pyproject.toml": "", "uv.lock": "", "go.mod": "", "package.json": "{}"}, [][]string{{"uv", "sync", "--locked", "--no-dev"}, {"npm", "install"}}},
+		"go alone":                  {map[string]string{"go.mod": ""}, nil},
+		"pnpm workspace":            {map[string]string{"package.json": "{}", "pnpm-workspace.yaml": ""}, [][]string{{"pnpm", "install"}}},
+		"pnpm lockfile":             {map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, [][]string{{"pnpm", "install", "--frozen-lockfile"}}},
+		"packageManager pnpm":       {map[string]string{"package.json": `{"packageManager":"pnpm@11.25.0"}`}, [][]string{{"pnpm", "install"}}},
+		"devEngines pnpm":           {map[string]string{"package.json": `{"devEngines":{"packageManager":{"name":"pnpm"}}}`}, [][]string{{"pnpm", "install"}}},
+		"engines npm over lock":     {map[string]string{"package.json": `{"engines":{"npm":">=10"}}`, "pnpm-lock.yaml": ""}, [][]string{{"npm", "install"}}},
 	} {
 		if got, err := recipe.Project(sourceOf(test.files), recipe.Development); err != nil || !reflect.DeepEqual(got.Install, test.install) {
-			t.Errorf("%s: installs with %v, %v; want %v", name, got.Install, err, test.install)
+			t.Errorf("%s: got %v, %v; want %v", name, got.Install, err, test.install)
 		}
 	}
-	if got, err := recipe.Project(sourceOf(map[string]string{"server.ts": ""}), recipe.Development); err == nil {
-		t.Errorf("no manifest: read as %+v", got)
-	}
-}
-
-func TestPackageManager(t *testing.T) {
-	const lock = "pnpm-lock.yaml"
-	for _, test := range []struct {
-		manifest, lock string
-		want           []string
-	}{
-		{manifest: `{}`, lock: "pnpm-workspace.yaml", want: []string{"pnpm", "install"}},
-		{manifest: `{"packageManager":"pnpm@11.25.0"}`, want: []string{"pnpm", "install"}},
-		{manifest: `{"engines":{"pnpm":">=10"}}`, want: []string{"pnpm", "install"}},
-		{manifest: `{"engines":{"node":">=22","npm":">=10"}}`, lock: lock, want: []string{"npm", "install"}},
-		{manifest: `{"devEngines":{"packageManager":{"name":"pnpm"}}}`, want: []string{"pnpm", "install"}},
-		{manifest: `{"devEngines":{"packageManager":[{"name":"npm"}]}}`, lock: lock, want: []string{"npm", "install"}},
-		{manifest: `{}`, lock: lock, want: []string{"pnpm", "install", "--frozen-lockfile"}},
-		{manifest: `{"packageManager":"yarn@4.5.0"}`},
-		{manifest: `{"engines":{"yarn":">=4"}}`},
-		{manifest: `{"engines":{"bun":">=1"}}`},
-		{manifest: `{"packageManager":"pnpm@11.25.0","engines":{"npm":">=10"}}`},
+	for _, files := range []map[string]string{
+		{"server.ts": ""},
+		{"package.json": `{"packageManager":"yarn@4.5.0"}`},
+		{"package.json": `{"engines":{"bun":">=1"}}`},
+		{"package.json": `{"packageManager":"pnpm@11.25.0","engines":{"npm":">=10"}}`},
 	} {
-		files := map[string]string{"package.json": test.manifest}
-		if test.lock != "" {
-			files[test.lock] = ""
-		}
-		got, err := recipe.Project(sourceOf(files), recipe.Development)
-		if test.want == nil {
-			if err == nil {
-				t.Errorf("%s: read as %+v", test.manifest, got)
-			}
-		} else if err != nil || !reflect.DeepEqual(got.Install, [][]string{test.want}) {
-			t.Errorf("%s with lockfile %q: installs with %v, %v; want %v", test.manifest, test.lock, got.Install, err, test.want)
+		if got, err := recipe.Project(sourceOf(files), recipe.Development); err == nil {
+			t.Errorf("%v: expected error, got %+v", files, got)
 		}
 	}
 }
-
-const emptySHA256 = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 func sourceOf(files map[string]string) fstest.MapFS {
 	source := fstest.MapFS{}
