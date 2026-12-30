@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"strconv"
 	"strings"
 	"unicode"
 )
@@ -68,15 +67,11 @@ func CanonicalOrigin(raw string) (string, error) {
 	ip := net.ParseIP(hostname)
 	validDNS := ip == nil && ValidDNSName(hostname)
 	validHostname := hostname == "localhost" || ip.IsLoopback() || validDNS && strings.Contains(hostname, ".")
-	port := parsed.Port()
-	portNumber, _ := strconv.Atoi(port)
-	validPort := port == "" || ValidPort(portNumber) && strconv.Itoa(portNumber) == port
 	if parsed.User != nil || parsed.Path != "" ||
 		parsed.RawQuery != "" ||
 		parsed.Fragment != "" ||
 		!validHostname ||
-		!validPort ||
-		strings.HasSuffix(parsed.Host, ":") ||
+		!ValidURLPort(parsed) ||
 		parsed.Scheme != "https" {
 		return "", errors.New("public origin is invalid")
 	}

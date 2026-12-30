@@ -1,7 +1,6 @@
 package runtimecontract
 
 import (
-	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"maps"
 	"net"
 	"net/url"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -73,15 +71,10 @@ func CheckpointRegistryOrigin(raw string) *url.URL {
 		return nil
 	}
 	host := strings.ToLower(base.Hostname())
-	if !protocol.ValidDNSName(host) && net.ParseIP(host) == nil {
+	if !protocol.ValidDNSName(host) && net.ParseIP(host) == nil || !protocol.ValidURLPort(base) {
 		return nil
 	}
-	if port := base.Port(); port != "" {
-		if n, _ := strconv.Atoi(port); !protocol.ValidPort(n) || strconv.Itoa(n) != port {
-			return nil
-		}
-	}
-	origin := &url.URL{Scheme: base.Scheme, Host: strings.ToLower(strings.TrimSuffix(base.Host, ":"))}
+	origin := &url.URL{Scheme: base.Scheme, Host: strings.ToLower(base.Host)}
 	if !strings.EqualFold(trimmed, origin.String()) {
 		return nil
 	}
@@ -111,7 +104,10 @@ func ParseCheckpointClaim(raw string) (CheckpointClaim, error) {
 		return CheckpointClaim{}, errors.New("invalid " + CheckpointClaimHeader)
 	}
 	var claim CheckpointClaim
-	if err := cmp.Or(protocol.DecodeJSONNonNull(data, &claim), claim.validate()); err != nil {
+	if err := protocol.DecodeJSONNonNull(data, &claim); err != nil {
+		return CheckpointClaim{}, err
+	}
+	if err := claim.validate(); err != nil {
 		return CheckpointClaim{}, err
 	}
 	return claim, nil
