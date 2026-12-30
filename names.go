@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"maps"
 	"slices"
 	"strings"
 )
@@ -43,7 +42,7 @@ func ValidAppName(value string) bool {
 }
 
 func ValidSessionName(value string) bool {
-	return ValidDNSLabel(value) && value != ProductionName && !slices.Contains(slices.Collect(maps.Values(hostLabels)), value+".")
+	return ValidDNSLabel(value) && !slices.Contains([]string{ProductionName, "admin", "console", "dev"}, value)
 }
 
 func ValidAppNames(names []string) bool {

@@ -14,30 +14,15 @@ type Host string
 
 const (
 	BaseHost    Host = "base"
-	DevHost     Host = "dev"
-	AdminHost   Host = "admin"
 	ConsoleHost Host = "console"
 	SessionHost Host = "session"
 )
 
-var hostLabels = map[Host]string{BaseHost: "", DevHost: "dev.", AdminHost: "admin.", ConsoleHost: "console."}
+const consoleLabel = "console."
 
-func HostOrigin(origin string, host Host, sessionID string) (string, error) {
-	canonical, err := CanonicalOrigin(origin)
-	if err != nil {
-		return "", err
-	}
-	label, ok := hostLabels[host]
-	if host == SessionHost {
-		if !ValidSessionName(sessionID) {
-			return "", errors.New("session id is invalid")
-		}
-		label, ok = sessionID+".", true
-	}
-	if !ok {
-		return "", errors.New("host is invalid")
-	}
-	return HTTPSPrefix + label + strings.TrimPrefix(canonical, HTTPSPrefix), nil
+func ConsoleOrigin(origin string) string {
+	canonical, _ := CanonicalOrigin(origin)
+	return strings.Replace(canonical, HTTPSPrefix, HTTPSPrefix+consoleLabel, 1)
 }
 
 func ParseHost(origin, host string) (Host, string, bool) {
@@ -46,21 +31,17 @@ func ParseHost(origin, host string) (Host, string, bool) {
 		return "", "", false
 	}
 	baseHost := strings.TrimPrefix(canonical, HTTPSPrefix)
-	for kind, label := range hostLabels {
-		if host == label+baseHost {
-			return kind, "", true
-		}
+	switch host {
+	case baseHost:
+		return BaseHost, "", true
+	case consoleLabel + baseHost:
+		return ConsoleHost, "", true
 	}
-	sessionID, found := strings.CutSuffix(host, "."+baseHost)
-	if !found || !ValidSessionName(sessionID) {
+	session, found := strings.CutSuffix(host, "."+baseHost)
+	if !found || !ValidSessionName(session) {
 		return "", "", false
 	}
-	return SessionHost, sessionID, true
-}
-
-func ParseControlAudience(origin, resource string) (Host, bool) {
-	host, _, ok := ParseHost(origin, strings.TrimPrefix(resource, HTTPSPrefix))
-	return host, ok && strings.HasPrefix(resource, HTTPSPrefix) && host != BaseHost && host != SessionHost
+	return SessionHost, session, true
 }
 
 func RegistryHost(origin string) string {
@@ -82,24 +63,25 @@ func ParseAppResource(resource string) (string, string, bool) {
 	return u.Scheme + "://" + u.Host, name, ok
 }
 
-var sessionHosts = map[string]Host{ModeProduction: BaseHost, ModeDevelopment: SessionHost}
-
-func SessionAudience(origin, mode, sessionID string) (string, error) {
-	host, ok := sessionHosts[mode]
-	if !ok {
-		return "", errors.New("session mode is invalid")
+func SessionAudience(origin, session string) (string, error) {
+	canonical, err := CanonicalOrigin(origin)
+	if err != nil || session == ProductionName {
+		return canonical, err
 	}
-	return HostOrigin(origin, host, sessionID)
+	if !ValidSessionName(session) {
+		return "", errors.New("session name is invalid")
+	}
+	return strings.Replace(canonical, HTTPSPrefix, HTTPSPrefix+session+".", 1), nil
 }
 
-func ParseSessionAudience(origin, audience string) (string, string, bool) {
+func ParseSessionAudience(origin, audience string) (session string, ok bool) {
 	authority, secure := strings.CutPrefix(audience, HTTPSPrefix)
-	host, sessionID, _ := ParseHost(origin, authority)
+	host, session, _ := ParseHost(origin, authority)
 	switch {
 	case secure && host == BaseHost:
-		return ModeProduction, "", true
+		return ProductionName, true
 	case secure && host == SessionHost:
-		return ModeDevelopment, sessionID, true
+		return session, true
 	}
-	return "", "", false
+	return "", false
 }
