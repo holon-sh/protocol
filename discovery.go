@@ -23,7 +23,6 @@ type OAuthInfo struct {
 	Issuer            string             `json:"issuer"`
 	CLIClientID       string             `json:"cliClientID"`
 	AccountManagement *AccountManagement `json:"accountManagement,omitempty"`
-	PeopleManagement  bool               `json:"peopleManagement,omitempty"`
 	TrustURL          string             `json:"trustURL,omitempty"`
 }
 
