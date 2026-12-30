@@ -21,11 +21,11 @@ func TestDependencies(t *testing.T) {
 	app := func(name string, runtime protocol.BuildRuntime) protocol.App {
 		return protocol.App{Name: name, BuildRuntime: runtime}
 	}
-	store := app("store", protocol.BuildRuntime{Binding: true})
+	store := protocol.App{Name: "store"}
 	worker := app("worker", protocol.BuildRuntime{Bindings: []string{"store"}})
 	crowd := []protocol.App{app("app", protocol.BuildRuntime{Bindings: numbered("p", 65)})}
 	for _, name := range crowd[0].Bindings {
-		crowd = append(crowd, app(name, protocol.BuildRuntime{Binding: true}))
+		crowd = append(crowd, protocol.App{Name: name})
 	}
 	req := func(name string, requires ...string) protocol.App {
 		return app(name, protocol.BuildRuntime{Requires: requires})
@@ -37,14 +37,13 @@ func TestDependencies(t *testing.T) {
 		cycle string
 	}{
 		{name: "shared binding", apps: []protocol.App{store, worker, app("app", protocol.BuildRuntime{Requires: []string{"worker"}, Bindings: []string{"store"}})}, valid: true},
-		{name: "requires a binding", apps: []protocol.App{store, app("app", protocol.BuildRuntime{Requires: []string{"store"}})}},
-		{name: "binds an app that is not a binding", apps: []protocol.App{store, worker, app("app", protocol.BuildRuntime{Bindings: []string{"worker"}})}},
+		{name: "requires and binds the same app", apps: []protocol.App{store, app("app", protocol.BuildRuntime{Requires: []string{"store"}, Bindings: []string{"store"}})}, valid: true},
 		{name: "binds a missing app", apps: []protocol.App{worker}},
 		{name: "binds an app twice", apps: []protocol.App{store, app("app", protocol.BuildRuntime{Bindings: []string{"store", "store"}})}},
 		{name: "more than 64 bindings", apps: crowd},
-		{name: "remote binding", apps: []protocol.App{app("store", protocol.BuildRuntime{Binding: true, Remote: &protocol.Remote{URL: "https://api.example.com"}})}},
-		{name: "mounted binding", apps: []protocol.App{{Name: "store", Mount: "/store", BuildRuntime: protocol.BuildRuntime{Binding: true}}}},
-		{name: "cycle through requires and bindings", apps: []protocol.App{worker, app("store", protocol.BuildRuntime{Binding: true, Requires: []string{"worker"}})}, cycle: "store -> worker -> store"},
+		{name: "binds a remote app", apps: []protocol.App{worker, {Name: "store", Remote: &protocol.Remote{URL: "https://api.example.com"}}}},
+		{name: "mounted app that still sets binding", apps: []protocol.App{worker, req("app", "store"), {Name: "store", Mount: "/", WellKnown: []string{"api-catalog"}, Binding: true}}, valid: true},
+		{name: "cycle through requires and bindings", apps: []protocol.App{worker, req("store", "worker")}, cycle: "store -> worker -> store"},
 		{name: "three-app cycle", apps: []protocol.App{req("c", "a"), req("b", "c"), req("a", "b")}, cycle: "a -> b -> c -> a"},
 		{name: "cycle reached from another app", apps: []protocol.App{req("a", "b"), req("b", "c"), req("c", "b")}, cycle: "b -> c -> b"},
 		{name: "self-reference cycle", apps: []protocol.App{req("a", "a")}, cycle: "a -> a"},
