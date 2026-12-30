@@ -2,6 +2,7 @@ package recipe_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -11,7 +12,7 @@ import (
 )
 
 func TestRead(t *testing.T) {
-	python := []string{".venv/bin/python", "-m", "holon.serve", "server.py"}
+	python := []string{".venv/bin/python", "-m", "holon.serve", "app.py"}
 	node := []string{"node_modules/.bin/holon-serve", "src/server.ts"}
 	page := `{"scripts":{"build":"vite build"}}`
 	compile := [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", ".holon/server", "."}}
@@ -54,7 +55,7 @@ func TestRead(t *testing.T) {
 		},
 		{
 			name:  "uv with holon-ui page and regular src file",
-			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "src": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
+			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "app.py": "", "src": "", "package.json": page, "vite.config.mts": "import { holon } from 'holon-ui/vite';\n"},
 			development: recipe.Recipe{
 				Language: recipe.LanguagePython, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
 				Install: [][]string{uvDev, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
@@ -69,7 +70,7 @@ func TestRead(t *testing.T) {
 		},
 		{
 			name:  "uv with node hook keeps node_modules",
-			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "server.py": "", "package.json": page, "hooks/pre-deploy.ts": ""},
+			files: map[string]string{"pyproject.toml": "", "uv.lock": "", "app.py": "", "package.json": page, "hooks/pre-deploy.ts": ""},
 			development: recipe.Recipe{
 				Language: recipe.LanguagePython, Toolchain: protocol.ToolchainPyNode, NodeManager: "npm",
 				Install: [][]string{uvDev, {"npm", "install"}}, Dependencies: []string{".venv", "node_modules"},
@@ -97,7 +98,7 @@ func TestRead(t *testing.T) {
 		},
 		{
 			name:  "go with page",
-			files: map[string]string{"go.mod": "", "server.go": "", "package.json": page},
+			files: map[string]string{"go.mod": "", "app.go": "", "package.json": page},
 			development: recipe.Recipe{
 				Language: recipe.LanguageGo, Toolchain: protocol.ToolchainGo, NodeManager: "npm",
 				Install: [][]string{{"npm", "install"}}, Dependencies: []string{"node_modules"},
@@ -127,8 +128,6 @@ func TestReadRefuses(t *testing.T) {
 		"unlocked python":       {"pyproject.toml", "server.py"},
 		"yarn":                  {"package.json", "yarn.lock", "src/server.ts"},
 		"bun":                   {"package.json", "bun.lock", "src/server.ts"},
-		"no server entry":       {"package.json"},
-		"two server entries":    {"package.json", "server.ts", "src/server.ts"},
 		"python entry alone":    {"package.json", "server.py"},
 		"go entry alone":        {"package.json", "server.go"},
 		"go with python hook":   {"go.mod", "server.go", "hooks/pre-deploy.py"},
@@ -140,6 +139,17 @@ func TestReadRefuses(t *testing.T) {
 		}
 		if got, err := recipe.Read(source, recipe.Development); err == nil {
 			t.Errorf("%s: read as %+v", name, got)
+		}
+	}
+}
+
+func TestReadNamesTheEntriesItFinds(t *testing.T) {
+	for want, files := range map[string]map[string]string{
+		"(found app.py and server.py)": {"pyproject.toml": "", "uv.lock": "", "server.py": "", "app.py": ""},
+		"(found none)":                 {"package.json": "{}"},
+	} {
+		if _, err := recipe.Read(sourceOf(files), recipe.Development); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
 		}
 	}
 }

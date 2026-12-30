@@ -4,6 +4,7 @@ package recipe
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,7 +51,11 @@ type Recipe struct {
 	Hook         []string
 }
 
-var entries = []string{"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go"}
+// Entries are the files that an app can start from. An app has exactly one of them.
+var Entries = []string{
+	"app.py", "src/app.py", "app.ts", "src/app.ts", "app.js", "src/app.js", "app.go",
+	"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go",
+}
 
 // Read returns the recipe of the app in source, with the start of its one server entry. The entry's language picks the
 // toolchain, whatever manifests are beside it.
@@ -59,7 +64,7 @@ func Read(source fs.FS, profile Profile) (Recipe, error) {
 	if err != nil {
 		return Recipe{}, err
 	}
-	found := keep(entries, func(n string) bool { return slices.Contains(files, n) })
+	found := keep(Entries, func(n string) bool { return slices.Contains(files, n) })
 	language := ""
 	if len(found) == 1 {
 		language = path.Ext(found[0])
@@ -69,7 +74,7 @@ func Read(source fs.FS, profile Profile) (Recipe, error) {
 		return Recipe{}, err
 	}
 	if len(found) != 1 {
-		return Recipe{}, fmt.Errorf("keep exactly one server entry among %s (found %d)", strings.Join(entries, ", "), len(found))
+		return Recipe{}, fmt.Errorf("keep exactly one server entry among %s (found %s)", strings.Join(Entries, ", "), cmp.Or(strings.Join(found, " and "), "none"))
 	}
 	if len(r.Compile) == 0 {
 		r.Start = append(r.Start, found[0])
