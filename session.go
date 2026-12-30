@@ -104,9 +104,6 @@ type SessionResponse struct {
 	Conditions         []Condition         `json:"conditions"`
 	ExpiresAt          string              `json:"expiresAt,omitempty"`
 	Revision           string              `json:"revision"`
-	// MaxReloadOverlay is how many bytes of overlay a reload of the session's apps may bring. It is zero for an
-	// installation that takes only overlays in the app's repository.
-	MaxReloadOverlay int64 `json:"maxReloadOverlay,omitempty"`
 }
 
 type Time time.Time
