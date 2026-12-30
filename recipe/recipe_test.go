@@ -2,6 +2,7 @@ package recipe_test
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -113,10 +114,10 @@ func TestRead(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := sourceOf(test.files)
-			if got, err := recipe.Read(source, recipe.Development); err != nil || !reflect.DeepEqual(got, test.development) {
+			if got, err := recipe.Read(source, "", recipe.Development); err != nil || !reflect.DeepEqual(got, test.development) {
 				t.Errorf("Development:\n got %+v, %v\nwant %+v", got, err, test.development)
 			}
-			if got, err := recipe.Read(source, recipe.Deployment); err != nil || !reflect.DeepEqual(got, test.deployment) {
+			if got, err := recipe.Read(source, "", recipe.Deployment); err != nil || !reflect.DeepEqual(got, test.deployment) {
 				t.Errorf("Deployment:\n got %+v, %v\nwant %+v", got, err, test.deployment)
 			}
 		})
@@ -137,8 +138,27 @@ func TestReadRefuses(t *testing.T) {
 		for _, file := range files {
 			source[file] = &fstest.MapFile{Data: []byte("{}"), Mode: 0o644}
 		}
-		if got, err := recipe.Read(source, recipe.Development); err == nil {
+		if got, err := recipe.Read(source, "", recipe.Development); err == nil {
 			t.Errorf("%s: read as %+v", name, got)
+		}
+	}
+}
+
+func TestReadStartsTheNamedEntry(t *testing.T) {
+	source := sourceOf(map[string]string{
+		"pyproject.toml": "", "uv.lock": "", "server.py": "", "app.py": "", "package.json": "{}", "src/app.ts": "",
+	})
+	for entry, want := range map[string][]string{
+		"server.py":  {".venv/bin/python", "-m", "holon.serve", "server.py"},
+		"src/app.ts": {"node_modules/.bin/holon-serve", "src/app.ts"},
+	} {
+		if got, err := recipe.Read(source, entry, recipe.Deployment); err != nil || !slices.Equal(got.Start, want) {
+			t.Errorf("%s: starts with %q, %v; want %q", entry, got.Start, err, want)
+		}
+	}
+	for _, entry := range []string{"src/server.py", "pyproject.toml"} {
+		if got, err := recipe.Read(source, entry, recipe.Deployment); err == nil {
+			t.Errorf("%s: read as %+v", entry, got)
 		}
 	}
 }
@@ -148,7 +168,7 @@ func TestReadNamesTheEntriesItFinds(t *testing.T) {
 		"(found app.py and server.py)": {"pyproject.toml": "", "uv.lock": "", "server.py": "", "app.py": ""},
 		"(found none)":                 {"package.json": "{}"},
 	} {
-		if _, err := recipe.Read(sourceOf(files), recipe.Development); err == nil || !strings.HasSuffix(err.Error(), want) {
+		if _, err := recipe.Read(sourceOf(files), "", recipe.Development); err == nil || !strings.HasSuffix(err.Error(), want) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
 	}

@@ -13,6 +13,7 @@ const (
 )
 
 type SourcePlan struct {
+	Entry     string   `json:"entry,omitempty"`
 	Generated []string `json:"generated,omitempty"`
 }
 
