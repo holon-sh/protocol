@@ -42,7 +42,7 @@ func TestDependencies(t *testing.T) {
 		{name: "binds an app twice", apps: []protocol.App{store, app("app", protocol.BuildRuntime{Bindings: []string{"store", "store"}})}},
 		{name: "more than 64 bindings", apps: crowd},
 		{name: "binds a remote app", apps: []protocol.App{worker, {Name: "store", Remote: &protocol.Remote{URL: "https://api.example.com"}}}},
-		{name: "binds a mounted app with well-known URIs", apps: []protocol.App{worker, {Name: "store", Mount: "/", WellKnown: []string{"api-catalog"}}}, valid: true},
+		{name: "mounted app that still sets binding", apps: []protocol.App{worker, req("app", "store"), {Name: "store", Mount: "/", WellKnown: []string{"api-catalog"}, Binding: true}}, valid: true},
 		{name: "cycle through requires and bindings", apps: []protocol.App{worker, req("store", "worker")}, cycle: "store -> worker -> store"},
 		{name: "three-app cycle", apps: []protocol.App{req("c", "a"), req("b", "c"), req("a", "b")}, cycle: "a -> b -> c -> a"},
 		{name: "cycle reached from another app", apps: []protocol.App{req("a", "b"), req("b", "c"), req("c", "b")}, cycle: "b -> c -> b"},

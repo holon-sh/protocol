@@ -12,7 +12,7 @@ func TestValidateAppMountsWellKnown(t *testing.T) {
 		app   protocol.App
 		valid bool
 	}{
-		{"root app", protocol.App{Name: "gateway", Mount: "/", WellKnown: []string{"oauth-protected-resource", "security.txt"}}, true},
+		{"root app that still sets binding", protocol.App{Name: "gateway", Mount: "/", Binding: true, WellKnown: []string{"oauth-protected-resource", "security.txt"}}, true},
 		{"app at its default mount", protocol.App{Name: "gateway", WellKnown: []string{"api-catalog"}}, false},
 		{"remote app", protocol.App{Name: "gateway", Remote: &protocol.Remote{URL: "https://api.example.com"}, WellKnown: []string{"api-catalog"}}, false},
 		{"remote app with a mount", protocol.App{Name: "gateway", Mount: "/gateway", Remote: &protocol.Remote{URL: "https://api.example.com"}}, false},
@@ -37,7 +37,7 @@ func TestValidateAppMountsWellKnown(t *testing.T) {
 }
 
 func TestServesWellKnown(t *testing.T) {
-	gateway := protocol.App{Name: "gateway", Mount: "/", WellKnown: []string{"oauth-protected-resource"}}
+	gateway := protocol.App{Name: "gateway", Mount: "/", Binding: true, WellKnown: []string{"oauth-protected-resource"}}
 	for _, test := range []struct {
 		name  string
 		app   protocol.App
