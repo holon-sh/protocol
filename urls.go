@@ -56,11 +56,6 @@ func ParseHost(origin, host string) (Host, string, bool) {
 	return SessionHost, sessionID, true
 }
 
-func ParseControlAudience(origin, resource string) (Host, bool) {
-	host, _, ok := ParseHost(origin, strings.TrimPrefix(resource, HTTPSPrefix))
-	return host, ok && strings.HasPrefix(resource, HTTPSPrefix) && host != BaseHost && host != SessionHost
-}
-
 func RegistryHost(origin string) string {
 	canonical, _ := CanonicalOrigin(origin)
 	return strings.TrimPrefix(canonical, HTTPSPrefix)
