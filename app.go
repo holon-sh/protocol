@@ -66,8 +66,6 @@ type BuildRuntime struct {
 	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	// +optional
 	Bindings []string `json:"bindings,omitempty"`
-	// +optional
-	Binding bool `json:"binding,omitempty"`
 	// Reach is how far the calls this app makes for a person go: empty, the apps it requires; ReachPerson, any app the
 	// person can use.
 	// +optional
@@ -88,7 +86,6 @@ type BuildRuntime struct {
 // +kubebuilder:validation:XValidation:rule="[has(self.image), has(self.remote), has(self.source)].exists_one(x, x) && has(self.port) == has(self.image)",message="an app has exactly one of image, remote and source, and a port only with an image"
 // +kubebuilder:validation:XValidation:rule="!has(self.toolchain) || (has(self.source) && self.source)",message="toolchain is only valid on a source app"
 // +kubebuilder:validation:XValidation:rule="!has(self.remote) || self.remote.url.startsWith('https://') || has(self.env)",message="remote endpoints must use HTTPS or declare their base URL input"
-// +kubebuilder:validation:XValidation:rule="!has(self.binding) || !self.binding || (!has(self.remote) && !has(self.mount) && !has(self.wellKnown))",message="a binding cannot be a remote app or declare browser routing"
 type App struct {
 	BuildRuntime `json:",inline"`
 

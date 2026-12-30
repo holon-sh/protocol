@@ -11,8 +11,7 @@ import (
 
 // CallerHeader is set by Holon's waypoint on a request it admits, after removing any X-Holon-* header the client sent.
 // It carries "<session>/<app>" for peer app calls, lifecycle hook jobs calling as their app, and platform controller
-// bind or unbind calls to binding providers on behalf of that app; it is absent when a person calls or the platform
-// makes other calls.
+// bind or unbind calls on behalf of that app; it is absent when a person calls or the platform makes other calls.
 const CallerHeader = "X-Holon-Caller"
 
 // An app sets these on a call it makes for a person. SubjectHeader names the person, the party on whose behalf the
