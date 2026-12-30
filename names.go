@@ -42,7 +42,7 @@ func ValidAppName(value string) bool {
 }
 
 func ValidSessionName(value string) bool {
-	return ValidDNSLabel(value) && !slices.Contains([]string{ProductionName, "admin", "console", "dev"}, value)
+	return ValidDNSLabel(value) && !slices.Contains([]string{ProductionName, consoleLabel, identityLabel, "admin", "dev"}, value)
 }
 
 func ValidAppNames(names []string) bool {
