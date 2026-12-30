@@ -66,9 +66,6 @@ type BuildRuntime struct {
 	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	// +optional
 	Bindings []string `json:"bindings,omitempty"`
-	// Binding has no effect. Stored apps may still set it.
-	// +optional
-	Binding bool `json:"binding,omitempty"`
 	// Reach is how far the calls this app makes for a person go: empty, the apps it requires; ReachPerson, any app the
 	// person can use.
 	// +optional
