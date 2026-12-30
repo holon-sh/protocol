@@ -18,10 +18,9 @@ type Info struct {
 	BuildArchitectures    []string              `json:"buildArchitectures,omitempty"`
 }
 
-// OAuthInfo supplies the issuer, audience and client settings for control-plane authentication.
+// OAuthInfo supplies the issuer and client settings for control-plane authentication.
 type OAuthInfo struct {
 	Issuer            string             `json:"issuer"`
-	AdminAudience     string             `json:"adminAudience"`
 	CLIClientID       string             `json:"cliClientID"`
 	AccountManagement *AccountManagement `json:"accountManagement,omitempty"`
 	PeopleManagement  bool               `json:"peopleManagement,omitempty"`
