@@ -1,6 +1,11 @@
 package protocol
 
-import "regexp"
+import (
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
 
 const dnsLabelPattern = `[a-z0-9]([-a-z0-9]*[a-z0-9])?`
 
@@ -11,6 +16,15 @@ var (
 
 func ValidPort(port int) bool {
 	return port >= 1 && port <= 65535
+}
+
+func ValidURLPort(u *url.URL) bool {
+	port := u.Port()
+	if port == "" {
+		return !strings.HasSuffix(u.Host, ":")
+	}
+	number, _ := strconv.Atoi(port)
+	return ValidPort(number) && strconv.Itoa(number) == port
 }
 
 // ValidDNSLabel uses Kubernetes' lowercase [RFC 1123 §2.1] hostname-label profile.

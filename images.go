@@ -30,6 +30,7 @@ const registryHost = `(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9
 var (
 	digestPattern     = regexp.MustCompile(`^` + sha256Digest + `$`)
 	repositoryPattern = regexp.MustCompile(`^` + repositoryName + `$`)
+	tagPattern        = regexp.MustCompile(`^` + tag + `$`)
 	imagePattern      = regexp.MustCompile(`^(?:(` + registryHost + `)/)?(` + repositoryName + `)(?::` + tag + `)?(?:@` + sha256Digest + `)?$`)
 )
 
@@ -39,6 +40,10 @@ func ValidDigest(value string) bool {
 
 func ValidRepository(value string) bool {
 	return len(value) <= 255 && repositoryPattern.MatchString(value)
+}
+
+func ValidTag(value string) bool {
+	return tagPattern.MatchString(value)
 }
 
 func ValidImageRepositoryPrefix(prefix string) bool {

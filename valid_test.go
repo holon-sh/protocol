@@ -37,6 +37,11 @@ func TestValidNames(t *testing.T) {
 			[]string{"", "Holon/echo", "holon//echo", "echo:tag", "echo@sha256:" + hex, strings.Repeat("a", 256)},
 		},
 		{
+			"tag", protocol.ValidTag,
+			[]string{"v1", "session-uid-1", "_0.a-b", strings.Repeat("a", 128)},
+			[]string{"", ".dot", "-dash", "../other", "a/b", "a b", strings.Repeat("a", 129)},
+		},
+		{
 			"repository prefix", protocol.ValidImageRepositoryPrefix,
 			[]string{"", "ghcr.io/holon", "localhost:5000/holon", "Registry/holon", "docker.io/holon", "[::1]:5000/a/b"},
 			[]string{"holon/images", "ghcr.io", "docker.io", "index.docker.io/holon", "ghcr.io/holon:tag", "ghcr.io/Holon"},
