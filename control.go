@@ -3,23 +3,22 @@ package protocol
 import "encoding/json"
 
 const (
-	ToolCreateSession      = "create_session"
-	ToolGetSession         = "get_session"
-	ToolListSessions       = "list_sessions"
-	ToolUpdateSession      = "update_session"
-	ToolDeleteSession      = "delete_session"
-	ToolRenewSession       = "renew_session"
-	ToolGetLogs            = "get_logs"
-	ToolGetAppContract     = "get_app_contract"
-	ToolAuthorizeLifecycle = "authorize_lifecycle"
-	ToolRetryLifecycle     = "retry_lifecycle"
-	ToolUploadGrant        = "issue_upload_grant"
-	ToolSetValue           = "set_value"
-	ToolDeleteValue        = "delete_value"
-	ToolListValues         = "list_values"
-	ToolGetEgress          = "get_egress"
-	ToolSetEgress          = "set_egress"
-	ToolGetIdentity        = "get_identity"
+	ToolCreateSession  = "create_session"
+	ToolGetSession     = "get_session"
+	ToolListSessions   = "list_sessions"
+	ToolUpdateSession  = "update_session"
+	ToolDeleteSession  = "delete_session"
+	ToolRenewSession   = "renew_session"
+	ToolGetLogs        = "get_logs"
+	ToolGetAppContract = "get_app_contract"
+	ToolRetryLifecycle = "retry_lifecycle"
+	ToolUploadGrant    = "issue_upload_grant"
+	ToolSetValue       = "set_value"
+	ToolDeleteValue    = "delete_value"
+	ToolListValues     = "list_values"
+	ToolGetEgress      = "get_egress"
+	ToolSetEgress      = "set_egress"
+	ToolGetIdentity    = "get_identity"
 )
 
 // MCPCallEvent is the event.name of the completion record logged for each MCP call, sampled or not.
@@ -48,13 +47,6 @@ type DeleteSessionRequest struct {
 	SkipHooks        bool   `json:"skipHooks,omitempty"`
 }
 
-type AuthorizeLifecycleRequest struct {
-	SessionRequest
-
-	Operation   string `json:"operation"`
-	AccessToken string `json:"accessToken,omitempty"`
-}
-
 type RetryLifecycleRequest struct {
 	SessionRequest
 
@@ -66,8 +58,7 @@ type RetryLifecycleRequest struct {
 type AppRequest struct {
 	SessionRequest
 
-	Environment string `json:"environment,omitempty"`
-	App         string `json:"app,omitempty"`
+	App string `json:"app,omitempty"`
 }
 
 // SessionLogsRequest selects collected records: app stdout and stderr, lifecycle hook output and MCP completion
@@ -88,10 +79,9 @@ type SessionLogsRequest struct {
 
 // SessionLogs is a bounded log snapshot: at most the request's limit of records, whose bodies total at most 64 KiB.
 type SessionLogs struct {
-	Environment string      `json:"environment,omitempty"`
-	Session     string      `json:"session"`
-	App         string      `json:"app"`
-	Records     []LogRecord `json:"records"`
+	Session string      `json:"session"`
+	App     string      `json:"app"`
+	Records []LogRecord `json:"records"`
 }
 
 // LogRecord is one collected log record.
