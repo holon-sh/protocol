@@ -60,6 +60,9 @@ type BuildRuntime struct {
 	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	// +optional
 	MayAct []string `json:"mayAct,omitempty"`
+	// Users lets this app list the installation's users with the list_users tool of control, which it requires.
+	// +optional
+	Users bool `json:"users,omitempty"`
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=49
