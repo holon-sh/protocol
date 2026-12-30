@@ -3,23 +3,22 @@ package protocol
 import "encoding/json"
 
 const (
-	ToolCreateSession      = "create_session"
-	ToolGetSession         = "get_session"
-	ToolListSessions       = "list_sessions"
-	ToolUpdateSession      = "update_session"
-	ToolDeleteSession      = "delete_session"
-	ToolRenewSession       = "renew_session"
-	ToolGetLogs            = "get_logs"
-	ToolGetAppContract     = "get_app_contract"
-	ToolAuthorizeLifecycle = "authorize_lifecycle"
-	ToolRetryLifecycle     = "retry_lifecycle"
-	ToolUploadGrant        = "issue_upload_grant"
-	ToolSetValue           = "set_value"
-	ToolDeleteValue        = "delete_value"
-	ToolListValues         = "list_values"
-	ToolGetEgress          = "get_egress"
-	ToolSetEgress          = "set_egress"
-	ToolGetIdentity        = "get_identity"
+	ToolCreateSession  = "create_session"
+	ToolGetSession     = "get_session"
+	ToolListSessions   = "list_sessions"
+	ToolUpdateSession  = "update_session"
+	ToolDeleteSession  = "delete_session"
+	ToolRenewSession   = "renew_session"
+	ToolGetLogs        = "get_logs"
+	ToolGetAppContract = "get_app_contract"
+	ToolRetryLifecycle = "retry_lifecycle"
+	ToolUploadGrant    = "issue_upload_grant"
+	ToolSetValue       = "set_value"
+	ToolDeleteValue    = "delete_value"
+	ToolListValues     = "list_values"
+	ToolGetEgress      = "get_egress"
+	ToolSetEgress      = "set_egress"
+	ToolGetIdentity    = "get_identity"
 )
 
 // MCPCallEvent is the event.name of the completion record logged for each MCP call, sampled or not.
@@ -46,13 +45,6 @@ type DeleteSessionRequest struct {
 
 	ExpectedRevision string `json:"expectedRevision"`
 	SkipHooks        bool   `json:"skipHooks,omitempty"`
-}
-
-type AuthorizeLifecycleRequest struct {
-	SessionRequest
-
-	Operation   string `json:"operation"`
-	AccessToken string `json:"accessToken,omitempty"`
 }
 
 type RetryLifecycleRequest struct {
