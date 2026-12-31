@@ -72,7 +72,7 @@ func Read(source fs.FS, entry string, profile Profile) (Recipe, error) {
 		entry = found[0]
 	} else if !slices.ContainsFunc(Entries, func(n string) bool { return path.Ext(n) == path.Ext(entry) }) {
 		return Recipe{}, fmt.Errorf("%s cannot be an app's entry: name a .py, .ts, .js or .go file", entry)
-	} else if _, err := fs.Stat(source, entry); err != nil {
+	} else if info, err := fs.Stat(source, entry); err != nil || info.IsDir() {
 		return Recipe{}, fmt.Errorf("the app's source has no %s, which .gitignore or .dockerignore can leave out", entry)
 	}
 	r, err := project(source, files, entry, profile, profile == Development)

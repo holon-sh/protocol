@@ -147,7 +147,7 @@ func TestReadRefuses(t *testing.T) {
 func TestReadStartsTheNamedEntry(t *testing.T) {
 	source := sourceOf(map[string]string{
 		"pyproject.toml": "", "uv.lock": "", "server.py": "", "app.py": "", "tools/main.py": "", "package.json": "{}", "src/index.ts": "",
-		"go.mod": "", "main.go": "", "cmd/gateway/main.go": "", "notes.txt": "",
+		"go.mod": "", "main.go": "", "cmd/gateway/main.go": "", "notes.txt": "", "other.go/main.go": "",
 	})
 	const build = "go build -buildvcs=false -trimpath -ldflags=-s -w -o .holon/server "
 	for entry, want := range map[string]string{
@@ -163,7 +163,7 @@ func TestReadStartsTheNamedEntry(t *testing.T) {
 		}
 	}
 	for entry, want := range map[string]string{
-		"main.py": "has no main.py", "../main.py": "has no ../main.py", "notes.txt": "name a .py, .ts, .js or .go file",
+		"main.py": "has no main.py", "../main.py": "has no ../main.py", "notes.txt": "name a .py, .ts, .js or .go file", "other.go": "has no other.go",
 	} {
 		if got, err := recipe.Read(source, entry, recipe.Deployment); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: read as %+v, %v; want %q", entry, got, err, want)
