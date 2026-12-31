@@ -34,8 +34,10 @@ func ValidAppName(value string) bool {
 	return len(value) <= 49 && ValidDNSLabel(value) && !slices.Contains(ReservedAppNames(), value)
 }
 
+// ValidSessionName keeps app pages off the platform's own hosts. An installation's identity provider is at auth, and a
+// browser lets every page of an origin act as whoever is signed in there.
 func ValidSessionName(value string) bool {
-	return ValidDNSLabel(value) && !slices.Contains([]string{ProductionName, consoleLabel, identityLabel, "admin", "dev"}, value)
+	return ValidDNSLabel(value) && !slices.Contains([]string{ProductionName, "admin", "auth", "console", "dev"}, value)
 }
 
 func ValidAppNames(names []string) bool {

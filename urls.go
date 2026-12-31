@@ -18,20 +18,11 @@ const (
 	SessionHost Host = "session"
 )
 
-const (
-	consoleLabel  = "console"
-	identityLabel = "auth"
-)
+const consoleLabel = "console."
 
-func ConsoleOrigin(origin string) string { return subdomainOrigin(origin, consoleLabel) }
-
-// IdentityOrigin is where an installation serves its own identity provider. A browser lets every page of an origin act
-// as whoever is signed in there, so [ValidSessionName] keeps this one from every session.
-func IdentityOrigin(origin string) string { return subdomainOrigin(origin, identityLabel) }
-
-func subdomainOrigin(origin, label string) string {
+func ConsoleOrigin(origin string) string {
 	canonical, _ := CanonicalOrigin(origin)
-	return strings.Replace(canonical, HTTPSPrefix, HTTPSPrefix+label+".", 1)
+	return strings.Replace(canonical, HTTPSPrefix, HTTPSPrefix+consoleLabel, 1)
 }
 
 func ParseHost(origin, host string) (Host, string, bool) {
@@ -43,7 +34,7 @@ func ParseHost(origin, host string) (Host, string, bool) {
 	switch host {
 	case baseHost:
 		return BaseHost, "", true
-	case consoleLabel + "." + baseHost:
+	case consoleLabel + baseHost:
 		return ConsoleHost, "", true
 	}
 	session, found := strings.CutSuffix(host, "."+baseHost)
@@ -80,7 +71,7 @@ func SessionAudience(origin, session string) (string, error) {
 	if !ValidSessionName(session) {
 		return "", errors.New("session name is invalid")
 	}
-	return subdomainOrigin(canonical, session), nil
+	return strings.Replace(canonical, HTTPSPrefix, HTTPSPrefix+session+".", 1), nil
 }
 
 func ParseSessionAudience(origin, audience string) (session string, ok bool) {
