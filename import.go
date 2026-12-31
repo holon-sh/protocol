@@ -12,7 +12,7 @@ type RegistrySource struct {
 }
 
 type PackageSelection struct {
-	RegistryType string `description:"MCP package registry type." enum:"oci,npm,pypi" json:"registryType" required:"true"`
+	RegistryType string `enum:"oci,npm,pypi"         json:"registryType" jsonschema:"MCP package registry type." required:"true"`
 	Identifier   string `json:"identifier,omitempty"`
 }
 
