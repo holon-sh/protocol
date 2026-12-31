@@ -2,6 +2,7 @@ package protocol_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -106,5 +107,21 @@ func TestAppToolchainJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &app); (err != nil) != wantErr {
 			t.Errorf("unmarshal %s: err=%v, wantErr=%v", raw, err, wantErr)
 		}
+	}
+}
+
+func TestAppJSONIgnoresRemovedSettings(t *testing.T) {
+	var app, stored protocol.App
+	if err := json.Unmarshal([]byte(`{"name":"demo","port":3000,"requires":["crm"]}`), &app); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"name":"demo","port":3000,"requires":["crm"],"binding":true,"reach":"person"}`), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored, app) {
+		t.Errorf("got %+v, want %+v", stored, app)
+	}
+	if err := json.Unmarshal([]byte(`{"name":"demo","reaches":"person"}`), &app); err == nil || !strings.HasPrefix(err.Error(), "app demo: ") {
+		t.Errorf("an unknown setting: %v", err)
 	}
 }
