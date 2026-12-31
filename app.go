@@ -15,13 +15,6 @@ type Template = string
 // +kubebuilder:validation:Pattern="^v-[0-9a-f]{24}$"
 type ConfigRevision = string
 
-// Reach is how far the calls an app makes for a person go.
-// +kubebuilder:validation:Enum=person
-type Reach string
-
-// ReachPerson asks each person to let the app act as them on any app they can use, in place of the apps it requires.
-const ReachPerson Reach = "person"
-
 const (
 	ToolchainPyNode = "py-node"
 	ToolchainGo     = "go"
@@ -66,10 +59,6 @@ type BuildRuntime struct {
 	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	// +optional
 	Bindings []string `json:"bindings,omitempty"`
-	// Reach is how far the calls this app makes for a person go: empty, the apps it requires; ReachPerson, any app the
-	// person can use.
-	// +optional
-	Reach Reach `json:"reach,omitempty"`
 	// +optional
 	Egress Egress `json:"egress,omitzero"`
 	// +kubebuilder:validation:MaxProperties=64
@@ -278,7 +267,13 @@ func ValidInputValue(value string) bool {
 
 func (app *App) UnmarshalJSON(data []byte) error {
 	type plainApp App
-	if err := DecodeJSONStrict(data, (*plainApp)(app)); err != nil {
+	// Lifecycle plans stored before Binding and Reach were removed, and installations that still have them, send both.
+	stored := struct {
+		*plainApp
+		Binding json.RawMessage `json:"binding,omitempty"`
+		Reach   json.RawMessage `json:"reach,omitempty"`
+	}{plainApp: (*plainApp)(app)}
+	if err := DecodeJSONStrict(data, &stored); err != nil {
 		var named struct {
 			Name string `json:"name"`
 		}
