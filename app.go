@@ -267,7 +267,13 @@ func ValidInputValue(value string) bool {
 
 func (app *App) UnmarshalJSON(data []byte) error {
 	type plainApp App
-	if err := DecodeJSONStrict(data, (*plainApp)(app)); err != nil {
+	// Lifecycle plans stored before Binding and Reach were removed, and installations that still have them, send both.
+	stored := struct {
+		*plainApp
+		Binding json.RawMessage `json:"binding,omitempty"`
+		Reach   json.RawMessage `json:"reach,omitempty"`
+	}{plainApp: (*plainApp)(app)}
+	if err := DecodeJSONStrict(data, &stored); err != nil {
 		var named struct {
 			Name string `json:"name"`
 		}
