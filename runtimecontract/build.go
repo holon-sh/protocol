@@ -7,6 +7,7 @@ const BuildsPath = "/v1/builds"
 type BuildSpec struct {
 	App           string                     `json:"app"`
 	SourceDigest  string                     `json:"sourceDigest"`
+	Entry         string                     `json:"entry,omitempty"`
 	Page          bool                       `json:"page,omitempty"`
 	Architectures []string                   `json:"architectures,omitempty"`
 	Labels        map[string]string          `json:"labels,omitempty"`
