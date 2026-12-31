@@ -16,16 +16,9 @@ const PlatformPaths = `/connections
 /v2
 /registry
 /.well-known
-/me
-/upload-grants
-/values
-/config
 /sessions
-/platform
-/egress
 /identity
 /mcpb
-/v0.1
 /llms.txt
 `
 
