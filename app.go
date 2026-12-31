@@ -20,10 +20,6 @@ const (
 	ToolchainGo     = "go"
 )
 
-func ValidToolchain(value string) bool {
-	return value == ToolchainPyNode || value == ToolchainGo
-}
-
 type BuildRuntime struct {
 	// +optional
 	Icons []Icon `json:"icons,omitempty"`
@@ -284,7 +280,7 @@ func (app *App) UnmarshalJSON(data []byte) error {
 		if !app.Source {
 			return fmt.Errorf("app %s: toolchain is only valid on a source app", app.Name)
 		}
-		if !ValidToolchain(app.Toolchain) {
+		if app.Toolchain != ToolchainPyNode && app.Toolchain != ToolchainGo {
 			return fmt.Errorf("app %s: unsupported toolchain %q", app.Name, app.Toolchain)
 		}
 	}
