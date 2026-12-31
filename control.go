@@ -40,8 +40,14 @@ type WritePrecondition struct {
 	CreateOnly       bool   `json:"createOnly,omitempty"`
 }
 
+// Confirmation is required of a change that removes an app, or a binding of one, from production.
+type Confirmation struct {
+	Confirm bool `json:"confirm,omitempty" jsonschema:"Must be true to remove an app, or a binding of one, from production."`
+}
+
 type DeleteSessionRequest struct {
 	SessionRequest
+	Confirmation
 
 	ExpectedRevision string `json:"expectedRevision"`
 	SkipHooks        bool   `json:"skipHooks,omitempty"`
@@ -86,12 +92,12 @@ type SessionLogs struct {
 
 // LogRecord is one collected log record.
 type LogRecord struct {
-	Time       string            `description:"RFC 3339 time with nanoseconds."                                                    json:"time"`
-	Severity   string            `description:"OTLP severity text."                                                                json:"severity,omitempty"`
-	App        string            `description:"The record's service.name: an app or a platform service."                           json:"app,omitempty"`
+	Time       string            `json:"time"                 jsonschema:"RFC 3339 time with nanoseconds."`
+	Severity   string            `json:"severity,omitempty"   jsonschema:"OTLP severity text."`
+	App        string            `json:"app,omitempty"        jsonschema:"The record's service.name: an app or a platform service."`
 	Body       string            `json:"body"`
 	TraceID    string            `json:"traceId,omitempty"`
-	Attributes map[string]string `description:"The record's other attributes, named as Loki labels, such as holon_lifecycle_hook." json:"attributes,omitempty"`
+	Attributes map[string]string `json:"attributes,omitempty" jsonschema:"The record's other attributes, named as Loki labels, such as holon_lifecycle_hook."`
 }
 
 // Caller is the get_identity reply. Identity is present and null when identity is disabled.
@@ -138,6 +144,7 @@ func (e *Error) Error() string { return e.Message }
 type UpdateSessionRequest struct {
 	SessionRequest
 	WritePrecondition
+	Confirmation
 
 	Desired AppsRequest `json:"desired"`
 	Remove  []string    `json:"remove,omitempty"`

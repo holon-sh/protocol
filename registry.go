@@ -13,9 +13,9 @@ import (
 const MCPRegistryOrigin = "https://registry.modelcontextprotocol.io"
 
 type RegistryRef struct {
-	Name     string `description:"MCP Registry server identity in namespace/name form."                json:"name"               required:"true"`
-	Version  string `description:"Exact server version; ranges and latest are unsupported."            json:"version"            required:"true"`
-	Registry string `description:"Registry URL; defaults to https://registry.modelcontextprotocol.io." json:"registry,omitempty"`
+	Name     string `json:"name"               jsonschema:"MCP Registry server identity in namespace/name form."                required:"true"`
+	Version  string `json:"version"            jsonschema:"Exact server version; ranges and latest are unsupported."            required:"true"`
+	Registry string `json:"registry,omitempty" jsonschema:"Registry URL; defaults to https://registry.modelcontextprotocol.io."`
 }
 
 func (r RegistryRef) RegistryURL() string {

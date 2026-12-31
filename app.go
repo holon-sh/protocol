@@ -151,7 +151,7 @@ type AccessRule struct {
 	// +kubebuilder:validation:items:MaxLength=49
 	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	// +optional
-	Callers []string `description:"App callers: omit for all; [] denies all." json:"callers,omitzero" maxItems:"256" uniqueItems:"true"`
+	Callers []string `json:"callers,omitzero" jsonschema:"App callers: omit for all; [] denies all." maxItems:"256" uniqueItems:"true"`
 }
 
 type OAuthRequirement struct {
@@ -160,15 +160,15 @@ type OAuthRequirement struct {
 	// +kubebuilder:validation:items:MaxLength=256
 	// +kubebuilder:validation:items:Pattern="^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$"
 	// +optional
-	Scopes []string `description:"OAuth scope tokens, at most 256 bytes." items.maxLength:"256" items.minLength:"1" json:"scopes,omitempty" uniqueItems:"true"`
+	Scopes []string `items.maxLength:"256" items.minLength:"1" json:"scopes,omitempty" jsonschema:"OAuth scope tokens, at most 256 bytes." uniqueItems:"true"`
 }
 
 type AppAccess struct {
-	Server *AccessRule `description:"{} is public to all callers; oauth: {} requires authentication; callers: [...] admits only those apps." json:"server" required:"true"`
+	Server *AccessRule `json:"server" jsonschema:"{} is public to all callers; oauth: {} requires authentication; callers: [...] admits only those apps." required:"true"`
 	// +nullable
 	// +kubebuilder:validation:MaxProperties=256
 	// +optional
-	Tools map[string]AccessRule `description:"Tool rules replace the server rule." json:"tools,omitempty" maxProperties:"256"`
+	Tools map[string]AccessRule `json:"tools,omitempty" jsonschema:"Tool rules replace the server rule." maxProperties:"256"`
 }
 
 // +mapType=atomic
@@ -205,12 +205,12 @@ type Remote struct {
 }
 
 type EgressDestination struct {
-	Host Template `description:"Exact DNS hostname or public IP address; {NAME} stands for a non-secret input." json:"host" required:"true"`
+	Host Template `json:"host" jsonschema:"Exact DNS hostname or public IP address; an app's declaration may use {NAME} for a non-secret input." required:"true"`
 	// +kubebuilder:validation:MinItems=1
 	// +listType=set
 	// +kubebuilder:validation:items:Minimum=1
 	// +kubebuilder:validation:items:Maximum=65535
-	Ports []int32 `description:"Nonempty list of TCP ports from 1 to 65535." items.maximum:"65535" items.minimum:"1" json:"ports" minItems:"1" required:"true"`
+	Ports []int32 `items.maximum:"65535" items.minimum:"1" json:"ports" jsonschema:"Nonempty list of TCP ports from 1 to 65535." minItems:"1" required:"true"`
 }
 
 // +listType=atomic
