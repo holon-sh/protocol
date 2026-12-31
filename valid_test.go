@@ -62,11 +62,6 @@ func TestValidNames(t *testing.T) {
 			[]string{"1.1.1.1", "2606:4700:4700::1111"},
 			[]string{"10.0.12.34", "100.64.0.1", "fd00::1", "198.18.0.1", "169.254.169.254"},
 		},
-		{
-			"toolchain", protocol.ValidToolchain,
-			[]string{protocol.ToolchainGo, protocol.ToolchainPyNode},
-			[]string{"", "rust", "Go"},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range tc.accept {

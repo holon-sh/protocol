@@ -121,12 +121,6 @@ type CallerProfile struct {
 	IdentityProvider string `json:"identityProvider,omitempty"`
 }
 
-// ReloadAppResult is how long the API waited for the app to restart from new source, and the end of what it printed.
-type ReloadAppResult struct {
-	ElapsedSeconds float64 `json:"elapsedSeconds"`
-	Output         string  `description:"The end of what installing and building the app printed." json:"output,omitempty"`
-}
-
 // ErrorResponse is the control-plane error envelope.
 type ErrorResponse struct {
 	Error Error `json:"error"`
