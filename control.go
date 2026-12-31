@@ -40,8 +40,14 @@ type WritePrecondition struct {
 	CreateOnly       bool   `json:"createOnly,omitempty"`
 }
 
+// Confirmation is required of a change that takes an app, or a binding of one, out of production.
+type Confirmation struct {
+	Confirm bool `description:"Must be true to take an app or a binding out of production, which deletes what the binding holds for the app, such as its database." json:"confirm,omitempty"`
+}
+
 type DeleteSessionRequest struct {
 	SessionRequest
+	Confirmation
 
 	ExpectedRevision string `json:"expectedRevision"`
 	SkipHooks        bool   `json:"skipHooks,omitempty"`
@@ -144,6 +150,7 @@ func (e *Error) Error() string { return e.Message }
 type UpdateSessionRequest struct {
 	SessionRequest
 	WritePrecondition
+	Confirmation
 
 	Desired AppsRequest `json:"desired"`
 	Remove  []string    `json:"remove,omitempty"`
