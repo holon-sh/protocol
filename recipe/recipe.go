@@ -51,33 +51,36 @@ type Recipe struct {
 	Hook         []string
 }
 
-// Entries are the files that an app can start from.
+// Entries are the files that an app starts from without naming one.
 var Entries = []string{
 	"app.py", "src/app.py", "app.ts", "src/app.ts", "app.js", "src/app.js", "app.go",
 	"server.py", "src/server.py", "server.ts", "src/server.ts", "server.js", "src/server.js", "server.go",
 }
 
-// Read returns the recipe of the app in source, with the start of entry or, if it is empty, of the app's one server entry.
-// The entry's language picks the toolchain, whatever manifests are beside it.
+// Read returns the recipe of the app in source, with the start of entry or, if it is empty, of the one that source has among
+// Entries. The entry's language picks the toolchain, whatever manifests are beside it.
 func Read(source fs.FS, entry string, profile Profile) (Recipe, error) {
 	files, err := list(source)
 	if err != nil {
 		return Recipe{}, err
 	}
-	found := keep(Entries, func(n string) bool { return slices.Contains(files, n) && (entry == "" || n == entry) })
-	language := ""
-	if len(found) == 1 {
-		language = path.Ext(found[0])
+	if entry == "" {
+		found := keep(Entries, func(n string) bool { return slices.Contains(files, n) })
+		if len(found) != 1 {
+			return Recipe{}, fmt.Errorf("keep exactly one server entry among %s, or name the entry in the app's path (found %s)", strings.Join(Entries, ", "), cmp.Or(strings.Join(found, " and "), "none"))
+		}
+		entry = found[0]
+	} else if !slices.ContainsFunc(Entries, func(n string) bool { return path.Ext(n) == path.Ext(entry) }) {
+		return Recipe{}, fmt.Errorf("%s cannot be an app's entry: name a .py, .ts, .js or .go file", entry)
+	} else if _, err := fs.Stat(source, entry); err != nil {
+		return Recipe{}, fmt.Errorf("the app's source has no %s, which .gitignore or .dockerignore can leave out", entry)
 	}
-	r, err := project(source, files, language, profile, profile == Development)
+	r, err := project(source, files, entry, profile, profile == Development)
 	if err != nil {
 		return Recipe{}, err
 	}
-	if len(found) != 1 {
-		return Recipe{}, fmt.Errorf("keep exactly one server entry among %s, or name the entry in the app's path (found %s)", strings.Join(Entries, ", "), cmp.Or(strings.Join(found, " and "), "none"))
-	}
 	if len(r.Compile) == 0 {
-		r.Start = append(r.Start, found[0])
+		r.Start = append(r.Start, entry)
 	}
 	return r, nil
 }
@@ -121,8 +124,9 @@ func list(source fs.FS) ([]string, error) {
 	return files, nil
 }
 
-// project reads the recipe of a project whose server is written in language, a file extension, or is not known.
-func project(source fs.FS, files []string, language string, profile Profile, devPod bool) (Recipe, error) {
+// project reads the recipe of a project whose server starts from entry, or is not known.
+func project(source fs.FS, files []string, entry string, profile Profile, devPod bool) (Recipe, error) {
+	language := path.Ext(entry)
 	hooks, err := hookartifact.Discover(source)
 	if err != nil {
 		return Recipe{}, err
@@ -140,7 +144,7 @@ func project(source fs.FS, files []string, language string, profile Profile, dev
 		r = Recipe{
 			Language:  LanguageGo,
 			Toolchain: protocol.ToolchainGo,
-			Compile:   [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", server, "."}},
+			Compile:   [][]string{{"go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", server, strings.TrimSuffix("./"+path.Dir(entry), "/.")}},
 			Start:     []string{server},
 		}
 	case language == ".py", language == ".go", !slices.Contains(files, "package.json"):

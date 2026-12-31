@@ -146,19 +146,27 @@ func TestReadRefuses(t *testing.T) {
 
 func TestReadStartsTheNamedEntry(t *testing.T) {
 	source := sourceOf(map[string]string{
-		"pyproject.toml": "", "uv.lock": "", "server.py": "", "app.py": "", "package.json": "{}", "src/app.ts": "",
+		"pyproject.toml": "", "uv.lock": "", "server.py": "", "app.py": "", "tools/main.py": "", "package.json": "{}", "src/index.ts": "",
+		"go.mod": "", "main.go": "", "cmd/gateway/main.go": "", "notes.txt": "",
 	})
-	for entry, want := range map[string][]string{
-		"server.py":  {".venv/bin/python", "-m", "holon.serve", "server.py"},
-		"src/app.ts": {"node_modules/.bin/holon-serve", "src/app.ts"},
+	const build = "go build -buildvcs=false -trimpath -ldflags=-s -w -o .holon/server "
+	for entry, want := range map[string]string{
+		"server.py":           ".venv/bin/python -m holon.serve server.py",
+		"tools/main.py":       ".venv/bin/python -m holon.serve tools/main.py",
+		"src/index.ts":        "node_modules/.bin/holon-serve src/index.ts",
+		"main.go":             build + ". .holon/server",
+		"cmd/gateway/main.go": build + "./cmd/gateway .holon/server",
 	} {
-		if got, err := recipe.Read(source, entry, recipe.Deployment); err != nil || !slices.Equal(got.Start, want) {
-			t.Errorf("%s: starts with %q, %v; want %q", entry, got.Start, err, want)
+		got, err := recipe.Read(source, entry, recipe.Deployment)
+		if ran := strings.Join(slices.Concat(slices.Concat(got.Compile...), got.Start), " "); err != nil || ran != want {
+			t.Errorf("%s: runs %q, %v; want %q", entry, ran, err, want)
 		}
 	}
-	for _, entry := range []string{"src/server.py", "pyproject.toml"} {
-		if got, err := recipe.Read(source, entry, recipe.Deployment); err == nil {
-			t.Errorf("%s: read as %+v", entry, got)
+	for entry, want := range map[string]string{
+		"main.py": "has no main.py", "../main.py": "has no ../main.py", "notes.txt": "name a .py, .ts, .js or .go file",
+	} {
+		if got, err := recipe.Read(source, entry, recipe.Deployment); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: read as %+v, %v; want %q", entry, got, err, want)
 		}
 	}
 }
@@ -166,7 +174,7 @@ func TestReadStartsTheNamedEntry(t *testing.T) {
 func TestReadNamesTheEntriesItFinds(t *testing.T) {
 	for want, files := range map[string]map[string]string{
 		"(found app.py and server.py)": {"pyproject.toml": "", "uv.lock": "", "server.py": "", "app.py": ""},
-		"(found none)":                 {"package.json": "{}"},
+		"(found none)":                 {"package.json": "{}", "index.js": "", "tools/app.js": ""},
 	} {
 		if _, err := recipe.Read(sourceOf(files), "", recipe.Development); err == nil || !strings.HasSuffix(err.Error(), want) {
 			t.Errorf("err = %v, want %q", err, want)
