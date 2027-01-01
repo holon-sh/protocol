@@ -25,7 +25,7 @@ func TestValidNames(t *testing.T) {
 		{
 			"session", protocol.ValidSessionName,
 			[]string{"pr-42", strings.Repeat("a", 63)},
-			[]string{"", protocol.ProductionName, "admin", "dev", "console", "UPPER", "pr-42 ", strings.Repeat("a", 64)},
+			[]string{"", protocol.ProductionName, "admin", "auth", "console", "dev", "UPPER", "pr-42 ", strings.Repeat("a", 64)},
 		},
 		{
 			"digest", protocol.ValidDigest,

@@ -34,8 +34,9 @@ func ValidAppName(value string) bool {
 	return len(value) <= 49 && ValidDNSLabel(value) && !slices.Contains(ReservedAppNames(), value)
 }
 
+// An app's page on auth, the identity provider's host, could act as whoever is signed in there.
 func ValidSessionName(value string) bool {
-	return ValidDNSLabel(value) && !slices.Contains([]string{ProductionName, "admin", "console", "dev"}, value)
+	return ValidDNSLabel(value) && !slices.Contains([]string{ProductionName, "admin", "auth", "console", "dev"}, value)
 }
 
 func ValidAppNames(names []string) bool {
