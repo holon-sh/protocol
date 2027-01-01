@@ -14,7 +14,7 @@ type Info struct {
 	Installation          InstallationReference `json:"installation"`
 	OAuth                 *OAuthInfo            `json:"oauth"`
 	Version               string                `json:"version"`
-	CLIProtocol           string                `json:"cliProtocol"`
+	CLIProtocol           string                `json:"cliProtocol,omitempty"`
 	ImageRepositoryPrefix string                `json:"imageRepositoryPrefix,omitempty"`
 	BuildArchitectures    []string              `json:"buildArchitectures,omitempty"`
 }
