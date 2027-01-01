@@ -14,6 +14,7 @@ type Info struct {
 	Installation          InstallationReference `json:"installation"`
 	OAuth                 *OAuthInfo            `json:"oauth"`
 	Version               string                `json:"version"`
+	CLIProtocol           string                `json:"cliProtocol,omitempty"`
 	ImageRepositoryPrefix string                `json:"imageRepositoryPrefix,omitempty"`
 	BuildArchitectures    []string              `json:"buildArchitectures,omitempty"`
 }
@@ -42,6 +43,11 @@ func (info *Info) UnmarshalJSON(data []byte) error {
 const (
 	APIPathInfo           = "/.well-known/holon"
 	HeaderInstallationUID = "X-Holon-Installation-UID"
+	// CLIProtocol is the version of what the CLI sends. Raise it when an app would run without a limit that it declares, because an
+	// older CLI does not send the limit. The CLI refuses an Info with another version. Holon refuses a CLI that sends another
+	// version or none in HeaderCLIProtocol, as one does that has run since before an upgrade.
+	CLIProtocol       = "1"
+	HeaderCLIProtocol = "X-Holon-CLI-Protocol"
 )
 
 type InstallationReference struct {

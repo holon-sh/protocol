@@ -95,33 +95,21 @@ func Project(source fs.FS, profile Profile) (Recipe, error) {
 	return project(source, files, "", profile, false)
 }
 
+// list returns the files at the top of source and in its src folder.
 func list(source fs.FS) ([]string, error) {
-	rootEntries, err := fs.ReadDir(source, ".")
-	if err != nil {
-		return nil, err
-	}
 	var files []string
-	hasSrcDir := false
-	for _, entry := range rootEntries {
-		if entry.IsDir() {
-			hasSrcDir = hasSrcDir || entry.Name() == "src"
-			continue
+	err := fs.WalkDir(source, ".", func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case !entry.IsDir():
+			files = append(files, name)
+		case name != "." && name != "src":
+			return fs.SkipDir
 		}
-		files = append(files, entry.Name())
-	}
-	if !hasSrcDir {
-		return files, nil
-	}
-	srcEntries, err := fs.ReadDir(source, "src")
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range srcEntries {
-		if !entry.IsDir() {
-			files = append(files, "src/"+entry.Name())
-		}
-	}
-	return files, nil
+		return nil
+	})
+	return files, err
 }
 
 // project reads the recipe of a project whose server starts from entry, or is not known.
