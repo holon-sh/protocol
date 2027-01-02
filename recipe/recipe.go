@@ -282,7 +282,7 @@ func node(source fs.FS, files []string, profile Profile) (Recipe, error) {
 		configs := keep(files, func(n string) bool { return strings.HasPrefix(n, "vite.config.") })
 		if profile == Development && slices.ContainsFunc(configs, func(n string) bool {
 			config, _ := fs.ReadFile(source, n)
-			return bytes.Contains(config, []byte("holon-ui/vite"))
+			return bytes.Contains(config, []byte("holon-ui/vite")) || bytes.Contains(config, []byte("@holon-sh/ui/vite"))
 		}) {
 			r.Serve, r.Page = []string{"node_modules/.bin/holon-ui-dev"}, append([]string{"ui", "generated/holon-ui"}, configs...)
 		}
